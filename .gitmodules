@@ -1,0 +1,5 @@
+[submodule "vendor/mupdf"]
+	path = vendor/mupdf
+	url = https://github.com/ArtifexSoftware/mupdf.git
+	shallow = true
+	ignore = dirty

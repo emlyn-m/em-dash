@@ -1,8 +1,10 @@
-project('dash', 'cpp', version: 'v1.0.0', default_options: ['cpp_std=c++17'], meson_version: '>=1.1')
+project('dash', 'c', 'cpp', version: 'v1.0.0', default_options: ['cpp_std=c++17'], meson_version: '>=1.1')
 
 gtk_dep = dependency('gtk+-2.0')
 pangocairo_dep = dependency('pangocairo')
 thread_dep = dependency('threads')
+
+subdir('vendor')
 
 sources = files(
     './src/main.cpp',
@@ -41,4 +43,4 @@ sources = files(
 # Headers are included relative to src/, e.g. #include "widgets/widgets.hpp".
 include_dirs = include_directories('src')
 
-executable('dash', sources, include_directories: include_dirs, dependencies: [gtk_dep, pangocairo_dep, thread_dep], cpp_args: '-static-libstdc++', link_args: '-static-libstdc++')
+executable('dash', sources, include_directories: include_dirs, dependencies: [gtk_dep, pangocairo_dep, thread_dep, mupdf_dep], cpp_args: '-static-libstdc++', link_args: '-static-libstdc++')

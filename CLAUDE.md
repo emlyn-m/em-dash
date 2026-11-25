@@ -23,6 +23,10 @@ ninja -C build          # build; ./build/dash to run (run from repo root — it 
 meson setup build       # only if build/ is missing
 ```
 
+MuPDF is vendored as a submodule (`vendor/mupdf`, pinned to a release tag) and built by its own
+Makefile via a `custom_target` in `vendor/meson.build` — `git submodule update --init --recursive`
+after cloning. First build of it takes ~6 min per build dir.
+
 Cross-compile for the Kindle (armv7, `build_kindlepw2/`) uses the crosstool-NG toolchain at
 `~/x-tools/arm-kindlepw2-linux-gnueabi/`. The tree is already configured — `ninja -C build_kindlepw2`.
 Binary is `-static-libstdc++`.

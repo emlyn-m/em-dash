@@ -63,7 +63,11 @@ GtkWidget *make_todo_surface(int w, int h);
 // --- image -----------------------------------------------------------------
 GtkWidget *make_image_surface(int w, int h, char *path);
 
-// --- page view -------------------------------------------------------------
-GtkWidget *make_page_view(int w, int h);
+// --- doc views -------------------------------------------------------------
+// Tapping the left third pages back, anywhere else forward.
+struct Raster;
+using RasterSource = const Raster &(*)();
+GtkWidget *make_raster_view(int w, int h, RasterSource src);
+GtkWidget *make_text_view(int w, int h);
 
 } // namespace ui

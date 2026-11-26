@@ -26,8 +26,10 @@ struct Request {
 Raster g_page;
 int g_w = 0, g_h = 0;
 
-std::mutex g_mu;
-std::condition_variable g_cv;
+// Leaked on purpose: the detached worker is still waiting at exit(), and
+// destroying a condvar with waiters can block forever in glibc.
+std::mutex &g_mu = *new std::mutex;
+std::condition_variable &g_cv = *new std::condition_variable;
 Request g_req;
 bool g_pending = false;
 

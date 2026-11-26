@@ -63,4 +63,11 @@ GtkWidget *make_todo_surface(int w, int h);
 // --- image -----------------------------------------------------------------
 GtkWidget *make_image_surface(int w, int h, char *path);
 
+// --- viewer views ----------------------------------------------------------
+struct Raster;
+using RasterSource = const Raster &(*)();
+GtkWidget *make_raster_view(int w, int h, RasterSource src);
+GtkWidget *make_strip_view(int w, int h);
+GtkWidget *make_text_view(int w, int h);
+
 } // namespace ui

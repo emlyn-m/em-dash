@@ -14,28 +14,33 @@ namespace {
 
 struct Attr {
   AttrType type;
-  std::string value;  // raw text; typed getters parse on demand
+  std::string value; // raw text; typed getters parse on demand
 };
 
 std::unordered_map<std::string, Attr> g_config;
 
 std::string trim(const char *s) {
-  while (*s && isspace((unsigned char)*s)) s++;
+  while (*s && isspace((unsigned char)*s))
+    s++;
   const char *end = s + strlen(s);
-  while (end > s && isspace((unsigned char)end[-1])) end--;
+  while (end > s && isspace((unsigned char)end[-1]))
+    end--;
   return std::string(s, end);
 }
 
 AttrType detect_type(const std::string &val) {
-  if (val == "true" || val == "false") return ATTR_BOOL;
+  if (val == "true" || val == "false")
+    return ATTR_BOOL;
   size_t i = (!val.empty() && val[0] == '-') ? 1 : 0;
-  if (i == val.size()) return ATTR_STR;
+  if (i == val.size())
+    return ATTR_STR;
   for (; i < val.size(); i++)
-    if (!isdigit((unsigned char)val[i])) return ATTR_STR;
+    if (!isdigit((unsigned char)val[i]))
+      return ATTR_STR;
   return ATTR_LONG;
 }
 
-}  // namespace
+} // namespace
 
 void load_config_file(const char *path) {
   FILE *fptr = fopen(path, "r");
@@ -48,11 +53,13 @@ void load_config_file(const char *path) {
   char line[65536];
   while (fgets(line, sizeof(line), fptr)) {
     char *eq = strchr(line, '=');
-    if (!eq) continue;
+    if (!eq)
+      continue;
     *eq = '\0';
 
     std::string key = trim(line);
-    if (key.empty() || key[0] == '#') continue;
+    if (key.empty() || key[0] == '#')
+      continue;
     std::string val = trim(eq + 1);
 
     g_config[key] = Attr{detect_type(val), std::move(val)};
@@ -81,4 +88,23 @@ const char *get_attr_str(const char *key) {
   return it == g_config.end() ? nullptr : it->second.value.c_str();
 }
 
-}  // namespace ui
+const char *get_attr_str_indexed(const char *key, int i) {
+  char buf[64] = {0};
+  snprintf(buf, 64, "%s_%d", key, i);
+  auto it = g_config.find(buf);
+  return it == g_config.end() ? nullptr : it->second.value.c_str();
+}
+
+bool get_attr_bool_indexed(const char *key, int i) {
+  char buf[64] = {0};
+  snprintf(buf, 64, "%s_%d", key, i);
+  return get_attr_bool(buf);
+}
+
+long get_attr_long_indexed(const char *key, int i) {
+  char buf[64] = {0};
+  snprintf(buf, 64, "%s_%d", key, i);
+  return get_attr_long(buf);
+}
+
+} // namespace ui

@@ -52,13 +52,12 @@ Access via `ui::get_attr_str/long/bool(key)` (`config.hpp`). Format is `KEY=valu
 Everything app-level lives in **`namespace ui`**; only vendored `net/cJSON` is global C.
 
 **UI layer** (`src/theme.*`, `src/screens/`, `src/widgets/`)
-- Screens live in a **tabless `GtkNotebook`** (`SCREEN_MAIN`, `SCREEN_LED`); navigation flips pages.
+- Screens live in a **tabless `GtkNotebook`** (`SCREEN_MAIN`, `SCREEN_LED`, `SCREEN_VIEWER`); navigation flips pages.
   `main.cpp` builds it; `screens/nav.hpp` has `set_stack` / `navigate` / `nav_press`.
 - Every widget is a **self-drawing `GtkDrawingArea`** placed by absolute Figma coordinates on a
   `GtkFixed`. All drawing is Cairo/Pango via `pangocairo`. `theme.hpp` holds the canvas constants
   (`SCREEN_W/H`), palette, and `draw_text` helpers; call `prewarm_fonts()` once at startup.
-- Buttons are wired with listeners but most are no-op (`noop_press`); **screen-switching buttons do
-  work**. The calendar/telem grey boxes are intentional placeholders — leave them unless asked.
+- The calendar/telem grey boxes are intentional placeholders — leave them unless asked.
 
 **Net/data layer** (`src/net/`) — see `net-layer-architecture` memory for depth
 - **gtk-free**: modules never touch widgets. Each takes a `std::function<void()> on_update` callback
@@ -71,6 +70,15 @@ Everything app-level lives in **`namespace ui`**; only vendored `net/cJSON` is g
 - Foundation: `config`, `log` (`LOG(PRI_x, ...)` macro, ring buffer), `net/cJSON` (vendored),
   `net/http` (`http_get`). Modules: `weather`, `alerts`, `telem`, `calendar` (+`jwt`), `findmy`,
   `tuya`/`led` (LED devices).
+
+**Doc layer** (`src/doc/`, viewer screen)
+- `doc.cpp` is format-agnostic: state, `DocKind` detection, navigation. `fetch.cpp` pulls any file
+  over TCP. Each kind has a `doc_detail::Backend` (`mupdf`, `text`, `image`) that owns its rendered
+  output and reports via `doc_detail::finish(gen, ...)`.
+- Paths are opaque handles: kind comes from content sniffing only, and nothing displays or infers from
+  the path/extension.
+- `DocKind` doubles as the viewer notebook's page index. Adding a format = enum entry + `sniff` +
+  `backend_for` + a view in `build_viewer_screen`.
 
 **LED / tuya** (`net/tuya.cpp`, `net/led.cpp`)
 - `tuya` is protocol/crypto (shells out to `openssl` — it cannot be linked on the Kindle). `led` is

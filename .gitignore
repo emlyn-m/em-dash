@@ -8,6 +8,11 @@ assets/**/priv-*
 # caches
 .cache/
 __pycache__/
+.claude/**/*
+apis/taildrop-inbox/
+
+# pulled documents
+/viewer-document*
 
 # deps
 node_modules/

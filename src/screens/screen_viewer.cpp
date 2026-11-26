@@ -6,7 +6,7 @@
 #include "widgets/common.hpp"
 #include "widgets/widgets.hpp"
 
-#include <cstring>
+#include <cstdio>
 
 namespace ui {
 
@@ -42,14 +42,9 @@ gboolean draw_info(GtkWidget *w, GdkEventExpose *, gpointer) {
   cairo_t *cr = detail::begin_paint(w);
   paint_dots_at(cr, W, w->allocation.height, w->allocation.x, w->allocation.y);
 
-  const char *name = d.path.empty() ? "no document" : d.path.c_str();
-  if (const char *slash = strrchr(name, '/'))
-    name = slash + 1;
-  cairo_save(cr);
-  cairo_rectangle(cr, 0, 0, W, 40);
-  cairo_clip(cr);
-  draw_text(cr, 0, 0, W, 40, BLACK, name, 20, PANGO_WEIGHT_BOLD, 0.0, 0.5);
-  cairo_restore(cr);
+  static const char *KIND_LABEL[N_DOC_KINDS] = {"document", "text", "image"};
+  const char *label = d.kind == DOC_NONE ? "no document" : KIND_LABEL[d.kind];
+  draw_text(cr, 0, 0, W, 40, BLACK, label, 20, PANGO_WEIGHT_BOLD, 0.0, 0.5);
 
   if (d.page_count > 0) {
     char buf[32];
@@ -94,7 +89,7 @@ gboolean pull_press(GtkWidget *, GdkEventButton *, gpointer) {
 }
 
 void on_shown(GtkWidget *, gpointer) {
-  if (!doc_state().path.empty()) {
+  if (doc_state().kind != DOC_NONE) {
     return;
   }
   const char *path = get_attr_str("VIEWER_TMPDOC_PATH");

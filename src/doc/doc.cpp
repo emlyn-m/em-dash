@@ -3,8 +3,6 @@
 #include "doc/backend.hpp"
 #include "log.hpp"
 
-#include <strings.h>
-
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -13,18 +11,8 @@ namespace ui {
 
 namespace {
 
-struct Ext {
-  const char *ext;
-  DocKind kind;
-};
-
-constexpr Ext EXTS[] = {
-    {".pdf", DOC_PAGED}, {".epub", DOC_PAGED}, {".cbz", DOC_PAGED},
-    {".xps", DOC_PAGED}, {".fb2", DOC_PAGED},  {".txt", DOC_TEXT},
-    {".md", DOC_TEXT},   {".log", DOC_TEXT},   {".png", DOC_IMAGE},
-};
-
 Doc g_doc;
+std::string g_path;
 std::function<void()> g_on_update;
 unsigned g_gen = 0;
 
@@ -55,6 +43,9 @@ DocKind sniff(const std::string &path) {
   // PK covers epub/cbz - mupdf tells them apart by content.
   if (starts("%PDF", 4) || starts("PK\3\4", 4))
     return DOC_PAGED;
+  // fb2 is xml, so it'd otherwise pass as text.
+  if (memmem(buf, n, "<FictionBook", 12))
+    return DOC_PAGED;
   if (starts("\x89PNG\r\n\x1a\n", 8))
     return DOC_IMAGE;
   if (n > 0 && !memchr(buf, 0, n))
@@ -64,7 +55,7 @@ DocKind sniff(const std::string &path) {
 
 void request(bool reopen) {
   g_doc.loading = true;
-  backend_for(g_doc.kind)->request(++g_gen, g_doc.path, g_doc.page, reopen);
+  backend_for(g_doc.kind)->request(++g_gen, g_path, g_doc.page, reopen);
   doc_detail::notify();
 }
 
@@ -93,15 +84,6 @@ void notify() {
 
 } // namespace doc_detail
 
-DocKind doc_kind_for(const std::string &path) {
-  for (const Ext &e : EXTS) {
-    size_t n = strlen(e.ext);
-    if (path.size() > n && !strcasecmp(path.c_str() + path.size() - n, e.ext))
-      return e.kind;
-  }
-  return sniff(path);
-}
-
 void doc_start(int w, int h, std::function<void()> on_update) {
   g_on_update = std::move(on_update);
   for (int k = 0; k < N_DOC_KINDS; k++)
@@ -109,7 +91,7 @@ void doc_start(int w, int h, std::function<void()> on_update) {
 }
 
 bool doc_open(const std::string &path) {
-  DocKind kind = doc_kind_for(path);
+  DocKind kind = sniff(path);
   if (kind == DOC_NONE) {
     LOG(PRI_WRN, "doc: no backend for %s\n", path.c_str());
     return false;
@@ -117,7 +99,7 @@ bool doc_open(const std::string &path) {
   if (g_doc.kind != DOC_NONE && g_doc.kind != kind)
     backend_for(g_doc.kind)->close();
 
-  g_doc.path = path;
+  g_path = path;
   g_doc.kind = kind;
   g_doc.page = 0;
   g_doc.page_count = 0;

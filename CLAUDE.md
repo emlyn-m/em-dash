@@ -73,11 +73,13 @@ Everything app-level lives in **`namespace ui`**; only vendored `net/cJSON` is g
   `tuya`/`led` (LED devices).
 
 **Doc layer** (`src/doc/`, viewer screen)
-- `doc.cpp` is format-agnostic: state, `DocKind` detection (extension, then content sniff), navigation.
-  `fetch.cpp` pulls any file over TCP. Each kind has a `doc_detail::Backend` (`mupdf`, `text`, `image`)
-  that owns its rendered output and reports via `doc_detail::finish(gen, ...)`.
-- `DocKind` doubles as the viewer notebook's page index. Adding a format = enum entry + `EXTS` /
-  `sniff` + `backend_for` + a view in `build_viewer_screen`.
+- `doc.cpp` is format-agnostic: state, `DocKind` detection, navigation. `fetch.cpp` pulls any file
+  over TCP. Each kind has a `doc_detail::Backend` (`mupdf`, `text`, `image`) that owns its rendered
+  output and reports via `doc_detail::finish(gen, ...)`.
+- Paths are opaque handles: kind comes from content sniffing only, and nothing displays or infers from
+  the path/extension.
+- `DocKind` doubles as the viewer notebook's page index. Adding a format = enum entry + `sniff` +
+  `backend_for` + a view in `build_viewer_screen`.
 
 **LED / tuya** (`net/tuya.cpp`, `net/led.cpp`)
 - `tuya` is protocol/crypto (shells out to `openssl` — it cannot be linked on the Kindle). `led` is

@@ -20,7 +20,6 @@ struct Raster {
 };
 
 struct Doc {
-  std::string path;
   DocKind kind = DOC_NONE;
   int page = 0;
   int page_count = 0;
@@ -31,13 +30,11 @@ struct Doc {
   bool fetch_failed = false;
 };
 
-// By extension, falling back to sniffing the file's first bytes.
-DocKind doc_kind_for(const std::string &path);
-
 // Content is fit into (w, h). Call once.
 void doc_start(int w, int h, std::function<void()> on_update);
 
-// False (and nothing changes) if no backend handles `path`.
+// Kind comes from content only - paths are opaque, never read for info.
+// False (and nothing changes) if no backend handles the content.
 bool doc_open(const std::string &path);
 void doc_goto(int page);
 

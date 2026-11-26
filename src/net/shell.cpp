@@ -145,7 +145,7 @@ void shell_worker(std::function<void()> on_update) {
           on_update();
         }
       });
-    } else {
+    } else if (mode == 1) {
       if (state.lg_active) {
         continue;
       }
@@ -166,6 +166,8 @@ void shell_worker(std::function<void()> on_update) {
           on_update();
         }
       });
+    } else {
+      LOG(PRI_ERR, "Unknown shell mode requested: %d\n", mode);
     }
   }
 }
@@ -203,7 +205,6 @@ void shell_tryconn() {
   ssize_t n = write(conn.wake_w, &b, 1);
   (void)n;
 }
-
 void shell_dumplogs() {
   int b = 1;
   ssize_t n = write(conn.wake_w, &b, 1);

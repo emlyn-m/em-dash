@@ -24,6 +24,7 @@ sources = files(
     './src/net/led.cpp',
     './src/net/findmy.cpp',
     './src/net/backlight.cpp',
+    './src/doc/doc.cpp',
     './src/widgets/background.cpp',
     './src/widgets/button.cpp',
     './src/widgets/primitives.cpp',
@@ -35,9 +36,11 @@ sources = files(
     './src/widgets/image.cpp',
     './src/widgets/clock.cpp',
     './src/widgets/slider.cpp',
+    './src/widgets/page_view.cpp',
     './src/screens/nav.cpp',
     './src/screens/screen_main.cpp',
     './src/screens/screen_led.cpp',
+    './src/screens/screen_viewer.cpp',
 )
 
 # Headers are included relative to src/, e.g. #include "widgets/widgets.hpp".

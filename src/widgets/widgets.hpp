@@ -63,4 +63,7 @@ GtkWidget *make_todo_surface(int w, int h);
 // --- image -----------------------------------------------------------------
 GtkWidget *make_image_surface(int w, int h, char *path);
 
+// --- page view -------------------------------------------------------------
+GtkWidget *make_page_view(int w, int h);
+
 } // namespace ui

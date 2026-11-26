@@ -156,7 +156,7 @@ gboolean draw_shell(GtkWidget *w, GdkEventExpose *, gpointer) {
   char rs_title_buf[32] = {0};
 
   if (shell.sh_active) {
-    paint_dots_at(cr, W, H, w->allocation.x, w->allocation.height);
+    paint_dots_at(cr, W, H, w->allocation.x, w->allocation.y);
     snprintf(rs_title_buf, 32, "%s:%d", shell.ip.c_str(), shell.port);
     draw_text(cr, 12, 12, W - 24, H - 24, BLACK, rs_title_buf, 12,
               PANGO_WEIGHT_BOLD, 0, 0.5);
@@ -196,7 +196,7 @@ gboolean draw_logs(GtkWidget *w, GdkEventExpose *, gpointer) {
   char rs_title_buf[32] = {0};
 
   if (shell.lg_active) {
-    paint_dots_at(cr, W, H, w->allocation.x, w->allocation.height);
+    paint_dots_at(cr, W, H, w->allocation.x, w->allocation.y);
     snprintf(rs_title_buf, 32, "%s:%d", shell.ip.c_str(), shell.port);
     draw_text(cr, 12, 12, W - 24, H - 24, BLACK, rs_title_buf, 12,
               PANGO_WEIGHT_BOLD, 0, 0.5);
@@ -301,6 +301,10 @@ GtkWidget *build_main_screen() {
 
   put(fixed, make_button(" launcher", 245, 50, 14, 0.0, quit_press, nullptr),
       1165, 189);
+  put(fixed,
+      make_button(" viewer", 245, 50, 14, 0.0, nav_press,
+                  GINT_TO_POINTER(SCREEN_VIEWER)),
+      655, 189);
 
   // Shell controls
   GtkWidget *logs = make_logs();

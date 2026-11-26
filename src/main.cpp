@@ -11,8 +11,8 @@
 
 int main(int argc, char **argv) {
   ui::log_init();
-  ui::load_config_file(".env");
   ui::load_config_file(".env.config");
+  ui::load_config_file(".env");
   ui::led_init();
 
   // disable auto sleep - DS_PAYLOAD from /usr/bin/ds.sh
@@ -44,6 +44,8 @@ int main(int argc, char **argv) {
   gtk_notebook_append_page(GTK_NOTEBOOK(stack), ui::build_main_screen(),
                            nullptr);
   gtk_notebook_append_page(GTK_NOTEBOOK(stack), ui::build_led_screen(),
+                           nullptr);
+  gtk_notebook_append_page(GTK_NOTEBOOK(stack), ui::build_viewer_screen(),
                            nullptr);
 
   gtk_container_add(GTK_CONTAINER(window), stack);

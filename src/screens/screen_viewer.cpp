@@ -1,18 +1,21 @@
 #include "config.hpp"
 #include "doc/doc.hpp"
+#include "doc/image.hpp"
+#include "doc/mupdf.hpp"
+#include "doc/text.hpp"
+#include "pango/pango-font.h"
 #include "screens/nav.hpp"
 #include "screens/screens.hpp"
 #include "theme.hpp"
 #include "widgets/common.hpp"
 #include "widgets/widgets.hpp"
 
-#include <cstdio>
-
 namespace ui {
 
 namespace {
 
-constexpr int PAGE_X = 370, PAGE_Y = 30, PAGE_W = 1040, PAGE_H = 1020;
+constexpr int PAGE_X = 370, PAGE_Y = 30, PAGE_W = 1040, PAGE_H = 1020,
+              META_INSET = 15;
 
 GtkWidget *g_viewers = nullptr;
 
@@ -35,25 +38,115 @@ GtkWidget *make_backdrop() {
   return a;
 }
 
+void draw_info_unsupported(GtkWidget *w, cairo_t *cr) {
+  draw_text(cr, 0, 20, w->allocation.width, 40, BLACK, "!EUNSUPPORTED", 20,
+            PANGO_WEIGHT_BOLD, 0.0, 0.5);
+}
+
+void draw_info_document(GtkWidget *w, cairo_t *cr) {
+  Doc doc = doc_state();
+  MupdfMeta *meta = (MupdfMeta *)doc.metadata;
+  draw_text(cr, 0, 20, w->allocation.width, 40, BLACK, "[todo: infodoc]", 20,
+            PANGO_WEIGHT_BOLD, 0.0, 0.5);
+}
+
+void draw_info_text(GtkWidget *w, cairo_t *cr) {
+  Doc doc = doc_state();
+  TextMeta *meta = (TextMeta *)doc.metadata;
+  draw_text(cr, 0, 20, w->allocation.width, 40, BLACK, "[todo: infotxt]", 20,
+            PANGO_WEIGHT_BOLD, 0.0, 0.5);
+  if (meta == nullptr)
+    return;
+
+  char buf[128] = {0};
+  snprintf(buf, 128, "encoding: %s\n",
+           meta->enc == TextEncoding::ENC_ASCII          ? "ascii"
+           : meta->enc == TextEncoding::ENC_UNKNOWN      ? "unknown"
+           : meta->enc == TextEncoding::ENC_UTF16_BE_BOM ? "UTF-16 (BE)"
+           : meta->enc == TextEncoding::ENC_UTF16_LE_BOM ? "UTF-16 (LE)"
+                                                         : "UTF-8");
+  draw_text(cr, META_INSET, 70, w->allocation.width - META_INSET, 30, BLACK,
+            buf, 15, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+  snprintf(buf, 128, "size: %.2f%s B\n",
+           (meta->length - 1) >= 1 << 30
+               ? ((float)meta->length - 1) / ((float)(1 << 30))
+           : (meta->length - 1) >= 1 << 20
+               ? ((float)meta->length - 1) / ((float)(1 << 20))
+           : (meta->length - 1) >= 1 << 10
+               ? ((float)meta->length - 1) / ((float)(1 << 10))
+               : (float)meta->length - 1,
+           (meta->length - 1) >= (1 << 30)   ? "Gi`"
+           : (meta->length - 1) >= (1 << 20) ? "Mi"
+           : (meta->length - 1) >= (1 << 10) ? "Ki"
+                                             : "");
+  draw_text(cr, META_INSET, 100, w->allocation.width - META_INSET, 30, BLACK,
+            buf, 15, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+}
+
+void draw_info_image(GtkWidget *w, cairo_t *cr) {
+  Doc doc = doc_state();
+  ImageMeta *meta = (ImageMeta *)doc.metadata;
+  draw_text(cr, 0, 20, w->allocation.width, 40, BLACK, "[todo: infoimg]", 20,
+            PANGO_WEIGHT_BOLD, 0.0, 0.5);
+  if (meta == nullptr)
+    return;
+
+  char buf[128] = {0};
+  const char *format;
+  switch (meta->format) {
+  case FORMAT_PNG:
+    format = "PNG";
+    break;
+  case FORMAT_JPEG:
+    format = "JPEG";
+    break;
+  case FORMAT_AVIF:
+    format = "AVIF";
+    break;
+  case FORMAT_WEBP:
+    format = "WEBP";
+    break;
+  case FORMAT_JXL_NAKED:
+    format = "JPEG XL (unboxed)";
+    break;
+  case FORMAT_JXL:
+    format = "JPEG XL (ISOBMFF)";
+    break;
+  case FORMAT_UNKNOWN:
+    format = "unknown";
+    break;
+  }
+  snprintf(buf, 128, "file format: %s\n", format);
+  draw_text(cr, META_INSET, 70, w->allocation.width - 1, 30, BLACK, buf, 15,
+            PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+}
+
 gboolean draw_info(GtkWidget *w, GdkEventExpose *, gpointer) {
   const Doc &d = doc_state();
   const int W = w->allocation.width;
 
   cairo_t *cr = detail::begin_paint(w);
   paint_dots_at(cr, W, w->allocation.height, w->allocation.x, w->allocation.y);
-
-  static const char *KIND_LABEL[N_DOC_KINDS] = {"document", "text", "image"};
-  const char *label = d.kind == DOC_NONE ? "no document" : KIND_LABEL[d.kind];
-  draw_text(cr, 0, 0, W, 40, BLACK, label, 20, PANGO_WEIGHT_BOLD, 0.0, 0.5);
-
-  if (d.page_count > 0) {
-    char buf[32];
-    snprintf(buf, sizeof buf, "%d/%d", d.page + 1, d.page_count);
-    draw_text(cr, 0, 50, W, 60, BLACK, buf, 48, PANGO_WEIGHT_BOLD, 0.0, 0.5);
-  }
   if (d.loading)
-    draw_text(cr, 0, 115, W, 20, MUTED, "rendering...", 14, PANGO_WEIGHT_BOLD,
+    draw_text(cr, 0, 0, W, 14, MUTED, "rendering...", 14, PANGO_WEIGHT_BOLD,
               0.0, 0.5);
+
+  switch (d.kind) {
+  case DOC_PAGED:
+    draw_info_document(w, cr);
+    break;
+  case DOC_TEXT:
+    draw_info_text(w, cr);
+    break;
+  case DOC_IMAGE:
+    draw_info_image(w, cr);
+    break;
+  case DOC_NONE:
+    draw_info_unsupported(w, cr);
+    break;
+  case N_DOC_KINDS:
+    break;
+  }
 
   cairo_destroy(cr);
   return TRUE;

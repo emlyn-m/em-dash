@@ -24,7 +24,7 @@ Backend &image_backend();
 
 // Main thread. `apply` swaps in the backend's output and is skipped (along
 // with the result) if a newer request has superseded `gen`.
-void finish(unsigned gen, int page_count, bool ok,
+void finish(unsigned gen, int page_count, void *metadata, bool ok,
             const std::function<void()> &apply);
 
 Doc &state();

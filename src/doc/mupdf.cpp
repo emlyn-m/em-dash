@@ -1,3 +1,4 @@
+#include "doc/mupdf.hpp"
 #include "doc/backend.hpp"
 
 #include "dispatch.hpp"
@@ -24,6 +25,7 @@ struct Request {
 };
 
 Raster g_page;
+MupdfMeta g_metadata;
 int g_w = 0, g_h = 0;
 
 // Leaked on purpose: the detached worker is still waiting at exit(), and
@@ -49,6 +51,7 @@ fz_document *open_doc(fz_context *ctx, const char *path, int *count) {
     fz_drop_document(ctx, doc);
     return nullptr;
   }
+
   return doc;
 }
 
@@ -133,7 +136,7 @@ void worker() {
     Raster page;
     bool ok = doc && req.page < count && render_page(ctx, doc, req.page, page);
     post_to_main([req, count, ok, page = std::move(page)] {
-      doc_detail::finish(req.gen, count, ok, [&] {
+      doc_detail::finish(req.gen, count, &g_metadata, ok, [&] {
         if (ok)
           g_page = page;
       });

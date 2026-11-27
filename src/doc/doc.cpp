@@ -1,6 +1,9 @@
 #include "doc/doc.hpp"
 
 #include "doc/backend.hpp"
+#include "doc/image.hpp"
+#include "doc/mupdf.hpp"
+#include "doc/text.hpp"
 #include "log.hpp"
 
 #include <algorithm>
@@ -12,6 +15,7 @@ namespace ui {
 namespace {
 
 Doc g_doc;
+
 std::string g_path;
 std::function<void()> g_on_update;
 unsigned g_gen = 0;
@@ -46,10 +50,13 @@ DocKind sniff(const std::string &path) {
   // fb2 is xml, so it'd otherwise pass as text.
   if (memmem(buf, n, "<FictionBook", 12))
     return DOC_PAGED;
-  if (starts("\x89PNG\r\n\x1a\n", 8))
+
+  if (detect_format(buf, 512) != ImageFormat::FORMAT_UNKNOWN) {
     return DOC_IMAGE;
+  }
   if (n > 0 && !memchr(buf, 0, n))
     return DOC_TEXT;
+
   return DOC_NONE;
 }
 
@@ -63,15 +70,18 @@ void request(bool reopen) {
 
 namespace doc_detail {
 
-void finish(unsigned gen, int page_count, bool ok,
+void finish(unsigned gen, int page_count, void *metadata, bool ok,
             const std::function<void()> &apply) {
   if (gen != g_gen)
     return;
   if (apply)
     apply();
+
+  g_doc.metadata = (void *)metadata;
   g_doc.page_count = page_count;
   g_doc.loading = false;
   g_doc.failed = !ok;
+
   notify();
 }
 

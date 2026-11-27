@@ -28,6 +28,7 @@ struct Doc {
 
   bool fetching = false;
   bool fetch_failed = false;
+  void *metadata = 0;
 };
 
 // Content is fit into (w, h). Call once.

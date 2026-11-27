@@ -1,3 +1,4 @@
+#include "doc/image.hpp"
 #include "doc/backend.hpp"
 
 #include "dispatch.hpp"
@@ -12,6 +13,7 @@ namespace ui {
 
 namespace {
 
+ImageMeta g_metadata;
 Raster g_raster;
 int g_w = 0, g_h = 0;
 
@@ -46,6 +48,8 @@ bool decode(const std::string &path, int max_w, int max_h, Raster &out) {
   return true;
 }
 
+void populate_metadata(const std::string &path) {}
+
 struct ImageBackend : doc_detail::Backend {
   void start(int w, int h) override {
     g_w = w;
@@ -55,15 +59,16 @@ struct ImageBackend : doc_detail::Backend {
   void request(unsigned gen, const std::string &path, int,
                bool reopen) override {
     if (!reopen) {
-      doc_detail::finish(gen, 1, true, nullptr);
+      doc_detail::finish(gen, 1, nullptr, true, nullptr);
       return;
     }
     g_raster = Raster{};
     std::thread([gen, path, w = g_w, h = g_h] {
       Raster r;
       bool ok = decode(path, w, h, r);
+      populate_metadata(path);
       post_to_main([gen, ok, r = std::move(r)] {
-        doc_detail::finish(gen, 1, ok, [&] { g_raster = r; });
+        doc_detail::finish(gen, 1, &g_metadata, ok, [&] { g_raster = r; });
       });
     }).detach();
   }
@@ -81,5 +86,9 @@ Backend &image_backend() {
 } // namespace doc_detail
 
 const Raster &image_raster() { return g_raster; }
+
+ImageFormat detect_format(unsigned char *buf, ssize_t size) {
+  return ImageFormat::FORMAT_JPEG;
+}
 
 } // namespace ui

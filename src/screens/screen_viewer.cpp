@@ -1,21 +1,25 @@
+#include "cairo.h"
 #include "config.hpp"
 #include "doc/doc.hpp"
 #include "doc/image.hpp"
 #include "doc/mupdf.hpp"
 #include "doc/text.hpp"
+#include "log.hpp"
 #include "pango/pango-font.h"
 #include "screens/nav.hpp"
 #include "screens/screens.hpp"
 #include "theme.hpp"
 #include "widgets/common.hpp"
 #include "widgets/widgets.hpp"
+#include <cmath>
+#include <ctime>
 
 namespace ui {
 
 namespace {
 
 constexpr int PAGE_X = 370, PAGE_Y = 30, PAGE_W = 1040, PAGE_H = 1020,
-              META_INSET = 15;
+              META_INSET = 4;
 
 GtkWidget *g_viewers = nullptr;
 
@@ -44,10 +48,74 @@ void draw_info_unsupported(GtkWidget *w, cairo_t *cr) {
 }
 
 void draw_info_document(GtkWidget *w, cairo_t *cr) {
+  int W = w->allocation.width;
+  cairo_text_extents_t extents;
+  cairo_save(cr);
+  cairo_select_font_face(cr, FONT_FAMILY, CAIRO_FONT_SLANT_NORMAL,
+                         CAIRO_FONT_WEIGHT_NORMAL);
+  cairo_set_font_size(cr, 16);
+  cairo_text_extents(cr, "a", &extents);
+  cairo_restore(cr);
+  int chW = extents.x_advance;
+
+  int y_off = 0;
+  auto draw_meta_entry = [cr, W, chW, &y_off](const char *title,
+                                              std::string element) {
+    char elembuf[element.length() + 1];
+    memset(elembuf, 0, element.length() + 1);
+    int elembuf_size = element.find('\0');
+    if (elembuf_size < 0)
+      elembuf_size = element.length();
+
+    memcpy(elembuf, element.c_str(), element.length());
+    if (elembuf[0] == 0)
+      return;
+
+    draw_text(cr, 0, y_off, W - META_INSET, 20, MUTED, title, 16,
+              PANGO_WEIGHT_BOLD, 0.0, 0.5);
+    y_off += 20;
+
+    int line_length = ((W - 2 * META_INSET)) / (chW);
+    int lines = ceil(((float)elembuf_size) / ((float)line_length));
+    printf("lines: %s @ %d\n", element.c_str(), elembuf_size);
+    fflush(stdout);
+    for (int i = 0; i < lines; i++) {
+      char swp;
+      if ((i + 1) * line_length < elembuf_size) {
+        swp = elembuf[(i + 1) * line_length];
+        elembuf[(i + 1) * line_length] = 0;
+      }
+
+      draw_text(cr, META_INSET, y_off, W - 2 * META_INSET, 19, BLACK,
+                elembuf + i * line_length, 16, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+      y_off += 19;
+
+      if ((i + 1) * line_length < elembuf_size) {
+        elembuf[(i + 1) * line_length] = swp;
+      }
+    }
+    y_off += 10;
+  };
+
   Doc doc = doc_state();
   MupdfMeta *meta = (MupdfMeta *)doc.metadata;
-  draw_text(cr, 0, 20, w->allocation.width, 40, BLACK, "[todo: infodoc]", 20,
-            PANGO_WEIGHT_BOLD, 0.0, 0.5);
+  if (meta == nullptr)
+    return;
+
+  draw_meta_entry("format", meta->format);
+  draw_meta_entry("title", meta->document_title);
+  draw_meta_entry("author", meta->author);
+  draw_meta_entry("subject", meta->subject);
+  draw_meta_entry("keywords", meta->keywords);
+  draw_meta_entry("creator", meta->creator);
+  draw_meta_entry("producer", meta->producer);
+  char buf[128] = {0};
+  struct tm *tm = gmtime(&meta->created_at);
+  strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tm);
+  draw_meta_entry("created", buf);
+  tm = gmtime(&meta->modified_at);
+  strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tm);
+  draw_meta_entry("modified", buf);
 }
 
 void draw_info_text(GtkWidget *w, cairo_t *cr) {
@@ -65,8 +133,8 @@ void draw_info_text(GtkWidget *w, cairo_t *cr) {
            : meta->enc == TextEncoding::ENC_UTF16_BE_BOM ? "UTF-16 (BE)"
            : meta->enc == TextEncoding::ENC_UTF16_LE_BOM ? "UTF-16 (LE)"
                                                          : "UTF-8");
-  draw_text(cr, META_INSET, 70, w->allocation.width - META_INSET, 30, BLACK,
-            buf, 15, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+  draw_text(cr, 0, 70, w->allocation.width, 30, BLACK, buf, 15,
+            PANGO_WEIGHT_NORMAL, 0.0, 0.5);
   snprintf(buf, 128, "size: %.2f%s B\n",
            (meta->length - 1) >= 1 << 30
                ? ((float)meta->length - 1) / ((float)(1 << 30))
@@ -79,8 +147,8 @@ void draw_info_text(GtkWidget *w, cairo_t *cr) {
            : (meta->length - 1) >= (1 << 20) ? "Mi"
            : (meta->length - 1) >= (1 << 10) ? "Ki"
                                              : "");
-  draw_text(cr, META_INSET, 100, w->allocation.width - META_INSET, 30, BLACK,
-            buf, 15, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+  draw_text(cr, 0, 100, w->allocation.width, 30, BLACK, buf, 15,
+            PANGO_WEIGHT_NORMAL, 0.0, 0.5);
 }
 
 void draw_info_image(GtkWidget *w, cairo_t *cr) {
@@ -117,8 +185,8 @@ void draw_info_image(GtkWidget *w, cairo_t *cr) {
     break;
   }
   snprintf(buf, 128, "file format: %s\n", format);
-  draw_text(cr, META_INSET, 70, w->allocation.width - 1, 30, BLACK, buf, 15,
-            PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+  draw_text(cr, META_INSET, 70, w->allocation.width - 2 * META_INSET, 30, BLACK,
+            buf, 15, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
 }
 
 gboolean draw_info(GtkWidget *w, GdkEventExpose *, gpointer) {
@@ -127,9 +195,6 @@ gboolean draw_info(GtkWidget *w, GdkEventExpose *, gpointer) {
 
   cairo_t *cr = detail::begin_paint(w);
   paint_dots_at(cr, W, w->allocation.height, w->allocation.x, w->allocation.y);
-  if (d.loading)
-    draw_text(cr, 0, 0, W, 14, MUTED, "rendering...", 14, PANGO_WEIGHT_BOLD,
-              0.0, 0.5);
 
   switch (d.kind) {
   case DOC_PAGED:
@@ -157,7 +222,11 @@ gboolean draw_pull(GtkWidget *w, GdkEventExpose *, gpointer) {
   const int W = w->allocation.width, H = w->allocation.height;
   cairo_t *cr = detail::begin_paint(w);
 
-  if (d.fetching) {
+  if (d.rendering) {
+    paint_dots_at(cr, W, H, w->allocation.x, w->allocation.y);
+    draw_text(cr, 0, 0, W, H, BLACK, "rendering...", 14, PANGO_WEIGHT_BOLD, 1.0,
+              0.5);
+  } else if (d.fetching) {
     paint_dots_at(cr, W, H, w->allocation.x, w->allocation.y);
     draw_text(cr, 0, 0, W, H, BLACK, "pulling...", 14, PANGO_WEIGHT_BOLD, 1.0,
               0.5);
@@ -209,7 +278,7 @@ GtkWidget *build_viewer_screen() {
   detail::make_clickable(pull, pull_press, nullptr);
   put(pull, 190, 30);
 
-  GtkWidget *info = detail::new_area(280, 140);
+  GtkWidget *info = detail::new_area(280, 600);
   g_signal_connect(info, "expose-event", G_CALLBACK(draw_info), nullptr);
   put(info, 30, 100);
 

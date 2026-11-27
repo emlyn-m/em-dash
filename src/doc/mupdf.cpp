@@ -4,6 +4,7 @@
 #include "dispatch.hpp"
 #include "log.hpp"
 
+#include <ctime>
 #include <mupdf/fitz.h>
 
 #include <algorithm>
@@ -16,6 +17,7 @@ namespace ui {
 namespace {
 
 constexpr float REFLOW_EM = 24;
+constexpr int META_BUFSIZE = 256;
 
 struct Request {
   unsigned gen;
@@ -38,6 +40,16 @@ bool g_pending = false;
 // fz_try is setjmp/longjmp: nothing with a destructor may begin its lifetime
 // inside one, and returning from inside fz_try corrupts mupdf's error stack.
 fz_document *open_doc(fz_context *ctx, const char *path, int *count) {
+  char meta_buf_format[META_BUFSIZE] = {0};
+  char meta_buf_title[META_BUFSIZE] = {0};
+  char meta_buf_author[META_BUFSIZE] = {0};
+  char meta_buf_subject[META_BUFSIZE] = {0};
+  char meta_buf_keywords[META_BUFSIZE] = {0};
+  char meta_buf_creator[META_BUFSIZE] = {0};
+  char meta_buf_producer[META_BUFSIZE] = {0};
+  char meta_buf_created_at[META_BUFSIZE] = {0};
+  char meta_buf_modified_at[META_BUFSIZE] = {0};
+
   fz_document *doc = nullptr;
   fz_var(doc);
   fz_try(ctx) {
@@ -45,12 +57,55 @@ fz_document *open_doc(fz_context *ctx, const char *path, int *count) {
     if (fz_is_document_reflowable(ctx, doc))
       fz_layout_document(ctx, doc, g_w, g_h, REFLOW_EM);
     *count = fz_count_pages(ctx, doc);
+
+    fz_lookup_metadata(ctx, doc, "format", meta_buf_format, META_BUFSIZE);
+    fz_lookup_metadata(ctx, doc, "info:Title", meta_buf_title, META_BUFSIZE);
+    fz_lookup_metadata(ctx, doc, "info:Author", meta_buf_author, META_BUFSIZE);
+    fz_lookup_metadata(ctx, doc, "info:Subject", meta_buf_subject,
+                       META_BUFSIZE);
+    fz_lookup_metadata(ctx, doc, "info:Keywords", meta_buf_keywords,
+                       META_BUFSIZE);
+    fz_lookup_metadata(ctx, doc, "info:Creator", meta_buf_creator,
+                       META_BUFSIZE);
+    fz_lookup_metadata(ctx, doc, "info:Producer", meta_buf_producer,
+                       META_BUFSIZE);
+    fz_lookup_metadata(ctx, doc, "info:CreationDate", meta_buf_created_at,
+                       META_BUFSIZE);
+    fz_lookup_metadata(ctx, doc, "info:ModDate", meta_buf_modified_at,
+                       META_BUFSIZE);
   }
   fz_catch(ctx) {
     LOG(PRI_ERR, "mupdf: open %s: %s\n", path, fz_caught_message(ctx));
     fz_drop_document(ctx, doc);
     return nullptr;
   }
+
+  g_metadata.format.assign(meta_buf_format, META_BUFSIZE);
+  g_metadata.document_title.assign(meta_buf_title, META_BUFSIZE);
+  g_metadata.author.assign(meta_buf_author, META_BUFSIZE);
+  g_metadata.subject.assign(meta_buf_subject, META_BUFSIZE);
+  g_metadata.keywords.assign(meta_buf_keywords, META_BUFSIZE);
+  g_metadata.creator.assign(meta_buf_creator, META_BUFSIZE);
+  g_metadata.producer.assign(meta_buf_producer, META_BUFSIZE);
+
+  struct tm t_created, t_modified;
+  char created_8601[128] = {0}, *cursor_created_old = meta_buf_created_at;
+  char modified_8601[128] = {0}, *cursor_modified_old = meta_buf_modified_at;
+  int w_created = 0, w_modified = 0;
+
+  while (*(cursor_created_old++) != 0 && *(cursor_modified_old++) != 0) {
+    if (*cursor_created_old != 'D' && *cursor_created_old != ':' &&
+        *cursor_created_old != '\'')
+      created_8601[w_created++] = *cursor_created_old;
+    if (*cursor_modified_old != 'D' && *cursor_modified_old != ':' &&
+        *cursor_modified_old != '\'')
+      modified_8601[w_modified++] = *cursor_modified_old;
+  }
+
+  strptime(created_8601, "%Y%m%d%H%M%S%z", &t_created);
+  strptime(modified_8601, "%Y%m%d%H%M%S%z", &t_modified);
+  g_metadata.created_at = timegm(&t_created);
+  g_metadata.modified_at = timegm(&t_modified);
 
   return doc;
 }
@@ -148,6 +203,22 @@ struct MupdfBackend : doc_detail::Backend {
   void start(int w, int h) override {
     g_w = w;
     g_h = h;
+    g_metadata.document_title.reserve(META_BUFSIZE);
+    g_metadata.document_title.clear();
+    g_metadata.format.reserve(META_BUFSIZE);
+    g_metadata.format.clear();
+    g_metadata.document_title.reserve(META_BUFSIZE);
+    g_metadata.document_title.clear();
+    g_metadata.author.reserve(META_BUFSIZE);
+    g_metadata.author.clear();
+    g_metadata.subject.reserve(META_BUFSIZE);
+    g_metadata.subject.clear();
+    g_metadata.keywords.reserve(META_BUFSIZE);
+    g_metadata.keywords.clear();
+    g_metadata.creator.reserve(META_BUFSIZE);
+    g_metadata.creator.clear();
+    g_metadata.producer.reserve(META_BUFSIZE);
+    g_metadata.producer.clear();
     std::thread(worker).detach();
   }
 

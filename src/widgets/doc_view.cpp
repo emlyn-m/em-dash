@@ -17,7 +17,7 @@ void paint_status(cairo_t *cr, int W, int H) {
     cairo_fill(cr);
     draw_text(cr, 0, 0, W, H, WHITE, "!EDOC", 20, PANGO_WEIGHT_BOLD, 0.5, 0.5);
   } else {
-    draw_text(cr, 0, 0, W, H, BLACK, d.loading ? "loading..." : "no document",
+    draw_text(cr, 0, 0, W, H, BLACK, d.rendering ? "loading..." : "no document",
               20, PANGO_WEIGHT_BOLD, 0.5, 0.5);
   }
 }

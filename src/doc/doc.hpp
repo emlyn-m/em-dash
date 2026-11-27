@@ -23,7 +23,7 @@ struct Doc {
   DocKind kind = DOC_NONE;
   int page = 0;
   int page_count = 0;
-  bool loading = false;
+  bool rendering = false;
   bool failed = false;
 
   bool fetching = false;

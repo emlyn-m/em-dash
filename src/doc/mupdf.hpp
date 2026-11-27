@@ -1,10 +1,18 @@
 #pragma once
 
+#include <string>
 namespace ui {
 
 struct MupdfMeta {
-  int document_title = 0;
-  int document_page_count = 0;
+  std::string format;
+  std::string document_title;
+  std::string author;
+  std::string subject;
+  std::string keywords;
+  std::string creator;
+  std::string producer;
+  time_t created_at;
+  time_t modified_at;
 };
 
 } // namespace ui

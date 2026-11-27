@@ -61,7 +61,7 @@ DocKind sniff(const std::string &path) {
 }
 
 void request(bool reopen) {
-  g_doc.loading = true;
+  g_doc.rendering = true;
   backend_for(g_doc.kind)->request(++g_gen, g_path, g_doc.page, reopen);
   doc_detail::notify();
 }
@@ -79,7 +79,7 @@ void finish(unsigned gen, int page_count, void *metadata, bool ok,
 
   g_doc.metadata = (void *)metadata;
   g_doc.page_count = page_count;
-  g_doc.loading = false;
+  g_doc.rendering = false;
   g_doc.failed = !ok;
 
   notify();

@@ -3,19 +3,25 @@
 
 #include "dispatch.hpp"
 #include "log.hpp"
+#include "theme.hpp"
 
 #include <glib.h>
+#include <pango/pangocairo.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <thread>
+#include <vector>
 
 namespace ui {
 
 namespace {
 
 constexpr size_t MAX_BYTES = 1 << 20;
+constexpr int TAB_STOP = 8;
 
-std::string g_body;
+std::vector<std::string> g_pages;
+int g_cols = 1, g_rows = 1;
 TextMeta g_metadata;
 
 TextEncoding find_enc(std::string body) {
@@ -83,27 +89,93 @@ bool read_file(const std::string &path, std::string &out) {
   return true;
 }
 
+// Assumes FONT_FAMILY is monospace.
+void measure_grid(int w, int h) {
+  cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
+  cairo_t *cr = cairo_create(surf);
+  PangoLayout *layout = pango_cairo_create_layout(cr);
+  PangoFontDescription *desc = pango_font_description_new();
+  pango_font_description_set_family(desc, FONT_FAMILY);
+  pango_font_description_set_absolute_size(desc, TEXT_PX * PANGO_SCALE);
+  pango_layout_set_font_description(layout, desc);
+  pango_font_description_free(desc);
+
+  PangoRectangle one, two;
+  pango_layout_set_text(layout, "MMMMMMMMMM", -1);
+  pango_layout_get_extents(layout, nullptr, &one);
+  pango_layout_set_text(layout, "M\nM", -1);
+  pango_layout_get_extents(layout, nullptr, &two);
+  g_object_unref(layout);
+  cairo_destroy(cr);
+  cairo_surface_destroy(surf);
+
+  const double cell_w = one.width / 10.0;
+  const double line_h = two.height - one.height;
+  g_cols = std::max(1, int((w - 2 * TEXT_PAD) * PANGO_SCALE / cell_w));
+  g_rows = std::max(1, int((h - 2 * TEXT_PAD) * PANGO_SCALE / line_h));
+}
+
+// Breaks are baked in rather than left to pango's wrap, so a font metric
+// mismatch can only clip the right edge, never overflow a page.
+std::vector<std::string> paginate(const std::string &body, int cols,
+                                  int rows) {
+  std::vector<std::string> pages(1);
+  int col = 0, row = 0;
+  auto newline = [&] {
+    col = 0;
+    if (++row == rows) {
+      row = 0;
+      pages.emplace_back();
+    } else {
+      pages.back() += '\n';
+    }
+  };
+  auto put = [&](const char *c, size_t len) {
+    if (col == cols)
+      newline();
+    pages.back().append(c, len);
+    col++;
+  };
+
+  for (const char *p = body.data(), *end = p + body.size(); p < end;) {
+    const char *next = g_utf8_next_char(p);
+    if (*p == '\n')
+      newline();
+    else if (*p == '\t')
+      for (int n = TAB_STOP - col % TAB_STOP; n > 0; n--)
+        put(" ", 1);
+    else if (*p != '\r')
+      put(p, next - p);
+    p = next;
+  }
+  if (pages.size() > 1 && pages.back().empty())
+    pages.pop_back();
+  return pages;
+}
+
 struct TextBackend : doc_detail::Backend {
-  void start(int, int) override {}
+  void start(int w, int h) override { measure_grid(w, h); }
 
   void request(unsigned gen, const std::string &path, int,
                bool reopen) override {
     if (!reopen) {
-      doc_detail::finish(gen, 1, nullptr, true, nullptr);
+      doc_detail::finish(gen, g_pages.size(), &g_metadata, true, nullptr);
       return;
     }
-    g_body.clear();
-    std::thread([gen, path] {
+    g_pages.clear();
+    std::thread([gen, path, cols = g_cols, rows = g_rows] {
       std::string body;
       bool ok = read_file(path, body);
       populate_metadata(body);
-      post_to_main([gen, ok, body = std::move(body)] {
-        doc_detail::finish(gen, 1, &g_metadata, ok, [&] { g_body = body; });
+      auto pages = paginate(body, cols, rows);
+      post_to_main([gen, ok, pages = std::move(pages)]() mutable {
+        doc_detail::finish(gen, pages.size(), &g_metadata, ok,
+                           [&] { g_pages = std::move(pages); });
       });
     }).detach();
   }
 
-  void close() override { g_body.clear(); }
+  void close() override { g_pages.clear(); }
 };
 
 } // namespace
@@ -115,6 +187,10 @@ Backend &text_backend() {
 }
 } // namespace doc_detail
 
-const std::string &text_body() { return g_body; }
+std::string_view text_page() {
+  const size_t page = doc_state().page;
+  return page < g_pages.size() ? std::string_view(g_pages[page])
+                               : std::string_view();
+}
 
 } // namespace ui

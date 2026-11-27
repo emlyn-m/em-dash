@@ -1,13 +1,11 @@
 #include "doc/doc.hpp"
+#include "doc/text.hpp"
 #include "widgets/common.hpp"
 #include "widgets/widgets.hpp"
 
 namespace ui {
 
 namespace {
-
-constexpr int TEXT_PAD = 40;
-constexpr double TEXT_PX = 14;
 
 void paint_status(cairo_t *cr, int W, int H) {
   const Doc &d = doc_state();
@@ -46,7 +44,7 @@ gboolean draw_raster_view(GtkWidget *w, GdkEventExpose *, gpointer src) {
 }
 
 gboolean draw_text_view(GtkWidget *w, GdkEventExpose *, gpointer) {
-  const std::string &body = text_body();
+  std::string_view body = text_page();
   const int W = w->allocation.width, H = w->allocation.height;
 
   cairo_t *cr = detail::begin_paint(w);
@@ -61,8 +59,6 @@ gboolean draw_text_view(GtkWidget *w, GdkEventExpose *, gpointer) {
     pango_font_description_set_absolute_size(desc, TEXT_PX * PANGO_SCALE);
     pango_layout_set_font_description(layout, desc);
     pango_font_description_free(desc);
-    pango_layout_set_width(layout, (W - 2 * TEXT_PAD) * PANGO_SCALE);
-    pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
     pango_layout_set_text(layout, body.data(), body.size());
 
     cairo_rectangle(cr, TEXT_PAD, TEXT_PAD, W - 2 * TEXT_PAD, H - 2 * TEXT_PAD);

@@ -3,6 +3,10 @@
 #include "doc/doc.hpp"
 namespace ui {
 
+// Shared by the paginator and the view - they must agree or pages overflow.
+constexpr int TEXT_PAD = 40;
+constexpr double TEXT_PX = 14;
+
 enum TextEncoding {
   ENC_UNKNOWN,
   ENC_ASCII,

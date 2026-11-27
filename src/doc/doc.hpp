@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Format-agnostic document state. Each DocKind is served by a backend in
@@ -49,6 +50,6 @@ const Doc &doc_state();
 // Per-backend output, main-thread only.
 const Raster &mupdf_page();
 const Raster &image_raster();
-const std::string &text_body();
+std::string_view text_page();
 
 } // namespace ui

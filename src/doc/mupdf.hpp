@@ -1,9 +1,11 @@
 #pragma once
 
+#include "doc/doc.hpp"
 #include <string>
 namespace ui {
 
 struct MupdfMeta {
+  DocKind kind = DocKind::DOC_PAGED;
   std::string format;
   std::string document_title;
   std::string author;

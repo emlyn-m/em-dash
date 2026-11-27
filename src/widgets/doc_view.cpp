@@ -7,7 +7,7 @@ namespace ui {
 namespace {
 
 constexpr int TEXT_PAD = 40;
-constexpr double TEXT_PX = 20;
+constexpr double TEXT_PX = 14;
 
 void paint_status(cairo_t *cr, int W, int H) {
   const Doc &d = doc_state();
@@ -37,11 +37,6 @@ gboolean draw_raster_view(GtkWidget *w, GdkEventExpose *, gpointer src) {
     cairo_set_source_surface(cr, img, x, y);
     cairo_paint(cr);
     cairo_surface_destroy(img);
-
-    set_rgb(cr, BLACK);
-    cairo_set_line_width(cr, 2);
-    cairo_rectangle(cr, x - 1, y - 1, p.w + 2, p.h + 2);
-    cairo_stroke(cr);
   } else {
     paint_status(cr, W, H);
   }

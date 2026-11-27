@@ -1,5 +1,6 @@
 #pragma once
 
+#include "doc/doc.hpp"
 #include <string>
 
 namespace ui {
@@ -15,6 +16,7 @@ enum ImageFormat {
 };
 
 struct ImageMeta {
+  DocKind kind = DocKind::DOC_IMAGE;
   ImageFormat format;
   long present_mask;
   long field_count = 9;

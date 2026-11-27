@@ -88,7 +88,7 @@ Backend &image_backend() {
 const Raster &image_raster() { return g_raster; }
 
 ImageFormat detect_format(unsigned char *buf, ssize_t size) {
-  return ImageFormat::FORMAT_JPEG;
+  return ImageFormat::FORMAT_UNKNOWN;
 }
 
 } // namespace ui

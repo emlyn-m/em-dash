@@ -54,6 +54,7 @@ DocKind sniff(const std::string &path) {
   if (detect_format(buf, 512) != ImageFormat::FORMAT_UNKNOWN) {
     return DOC_IMAGE;
   }
+
   if (n > 0 && !memchr(buf, 0, n))
     return DOC_TEXT;
 

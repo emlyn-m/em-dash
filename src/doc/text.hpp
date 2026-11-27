@@ -1,5 +1,6 @@
 #pragma once
 
+#include "doc/doc.hpp"
 namespace ui {
 
 enum TextEncoding {
@@ -11,6 +12,7 @@ enum TextEncoding {
 };
 
 struct TextMeta {
+  DocKind kind = DocKind::DOC_TEXT;
   TextEncoding enc;
   unsigned long length;
 };

@@ -47,8 +47,51 @@ void draw_info_unsupported(GtkWidget *w, cairo_t *cr) {
             PANGO_WEIGHT_BOLD, 0.0, 0.5);
 }
 
+void draw_meta_entry(cairo_t *cr, const char *title, std::string element,
+                     int *y_off, int W, int chW) {
+  char elembuf[element.length() + 1];
+  memset(elembuf, 0, element.length() + 1);
+  int elembuf_size = element.find('\0');
+  if (elembuf_size < 0)
+    elembuf_size = element.length();
+
+  memcpy(elembuf, element.c_str(), element.length());
+  if (elembuf[0] == 0)
+    return;
+
+  draw_text(cr, 0, *y_off, W - META_INSET, 20, MUTED, title, 16,
+            PANGO_WEIGHT_BOLD, 0.0, 0.5);
+  *y_off += 20;
+
+  int line_length = ((W - 2 * META_INSET)) / (chW);
+  int lines = ceil(((float)elembuf_size) / ((float)line_length));
+  fflush(stdout);
+  for (int i = 0; i < lines; i++) {
+    char swp;
+    if ((i + 1) * line_length < elembuf_size) {
+      swp = elembuf[(i + 1) * line_length];
+      elembuf[(i + 1) * line_length] = 0;
+    }
+
+    draw_text(cr, META_INSET, *y_off, W - 2 * META_INSET, 19, BLACK,
+              elembuf + i * line_length, 16, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+    *y_off += 19;
+
+    if ((i + 1) * line_length < elembuf_size) {
+      elembuf[(i + 1) * line_length] = swp;
+    }
+  }
+  *y_off += 10;
+}
+
 void draw_info_document(GtkWidget *w, cairo_t *cr) {
   int W = w->allocation.width;
+
+  Doc doc = doc_state();
+  MupdfMeta *meta = (MupdfMeta *)doc.metadata;
+  if (meta == nullptr || meta->kind != DocKind::DOC_PAGED)
+    return;
+
   cairo_text_extents_t extents;
   cairo_save(cr);
   cairo_select_font_face(cr, FONT_FAMILY, CAIRO_FONT_SLANT_NORMAL,
@@ -57,85 +100,51 @@ void draw_info_document(GtkWidget *w, cairo_t *cr) {
   cairo_text_extents(cr, "a", &extents);
   cairo_restore(cr);
   int chW = extents.x_advance;
-
   int y_off = 0;
-  auto draw_meta_entry = [cr, W, chW, &y_off](const char *title,
-                                              std::string element) {
-    char elembuf[element.length() + 1];
-    memset(elembuf, 0, element.length() + 1);
-    int elembuf_size = element.find('\0');
-    if (elembuf_size < 0)
-      elembuf_size = element.length();
 
-    memcpy(elembuf, element.c_str(), element.length());
-    if (elembuf[0] == 0)
-      return;
-
-    draw_text(cr, 0, y_off, W - META_INSET, 20, MUTED, title, 16,
-              PANGO_WEIGHT_BOLD, 0.0, 0.5);
-    y_off += 20;
-
-    int line_length = ((W - 2 * META_INSET)) / (chW);
-    int lines = ceil(((float)elembuf_size) / ((float)line_length));
-    printf("lines: %s @ %d\n", element.c_str(), elembuf_size);
-    fflush(stdout);
-    for (int i = 0; i < lines; i++) {
-      char swp;
-      if ((i + 1) * line_length < elembuf_size) {
-        swp = elembuf[(i + 1) * line_length];
-        elembuf[(i + 1) * line_length] = 0;
-      }
-
-      draw_text(cr, META_INSET, y_off, W - 2 * META_INSET, 19, BLACK,
-                elembuf + i * line_length, 16, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
-      y_off += 19;
-
-      if ((i + 1) * line_length < elembuf_size) {
-        elembuf[(i + 1) * line_length] = swp;
-      }
-    }
-    y_off += 10;
-  };
-
-  Doc doc = doc_state();
-  MupdfMeta *meta = (MupdfMeta *)doc.metadata;
-  if (meta == nullptr)
-    return;
-
-  draw_meta_entry("format", meta->format);
-  draw_meta_entry("title", meta->document_title);
-  draw_meta_entry("author", meta->author);
-  draw_meta_entry("subject", meta->subject);
-  draw_meta_entry("keywords", meta->keywords);
-  draw_meta_entry("creator", meta->creator);
-  draw_meta_entry("producer", meta->producer);
+  draw_meta_entry(cr, "format", meta->format, &y_off, W, chW);
+  draw_meta_entry(cr, "title", meta->document_title, &y_off, W, chW);
+  draw_meta_entry(cr, "author", meta->author, &y_off, W, chW);
+  draw_meta_entry(cr, "subject", meta->subject, &y_off, W, chW);
+  draw_meta_entry(cr, "keywords", meta->keywords, &y_off, W, chW);
+  draw_meta_entry(cr, "creator", meta->creator, &y_off, W, chW);
+  draw_meta_entry(cr, "producer", meta->producer, &y_off, W, chW);
   char buf[128] = {0};
   struct tm *tm = gmtime(&meta->created_at);
   strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tm);
-  draw_meta_entry("created", buf);
+  draw_meta_entry(cr, "created", buf, &y_off, W, chW);
   tm = gmtime(&meta->modified_at);
   strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tm);
-  draw_meta_entry("modified", buf);
+  draw_meta_entry(cr, "modified", buf, &y_off, W, chW);
 }
 
 void draw_info_text(GtkWidget *w, cairo_t *cr) {
+  int W = w->allocation.width;
   Doc doc = doc_state();
   TextMeta *meta = (TextMeta *)doc.metadata;
-  draw_text(cr, 0, 20, w->allocation.width, 40, BLACK, "[todo: infotxt]", 20,
-            PANGO_WEIGHT_BOLD, 0.0, 0.5);
-  if (meta == nullptr)
+  if (meta == nullptr || meta->kind != DocKind::DOC_TEXT)
     return;
 
+  cairo_text_extents_t extents;
+  cairo_save(cr);
+  cairo_select_font_face(cr, FONT_FAMILY, CAIRO_FONT_SLANT_NORMAL,
+                         CAIRO_FONT_WEIGHT_NORMAL);
+  cairo_set_font_size(cr, 16);
+  cairo_text_extents(cr, "a", &extents);
+  cairo_restore(cr);
+  int chW = extents.x_advance;
+  int y_off = 0;
+
   char buf[128] = {0};
-  snprintf(buf, 128, "encoding: %s\n",
-           meta->enc == TextEncoding::ENC_ASCII          ? "ascii"
-           : meta->enc == TextEncoding::ENC_UNKNOWN      ? "unknown"
-           : meta->enc == TextEncoding::ENC_UTF16_BE_BOM ? "UTF-16 (BE)"
-           : meta->enc == TextEncoding::ENC_UTF16_LE_BOM ? "UTF-16 (LE)"
-                                                         : "UTF-8");
-  draw_text(cr, 0, 70, w->allocation.width, 30, BLACK, buf, 15,
-            PANGO_WEIGHT_NORMAL, 0.0, 0.5);
-  snprintf(buf, 128, "size: %.2f%s B\n",
+  draw_meta_entry(cr, "encoding",
+                  meta->enc == TextEncoding::ENC_ASCII          ? "ascii"
+                  : meta->enc == TextEncoding::ENC_UNKNOWN      ? "unknown"
+                  : meta->enc == TextEncoding::ENC_UTF16_BE_BOM ? "UTF-16 (BE)"
+                  : meta->enc == TextEncoding::ENC_UTF16_LE_BOM ? "UTF-16 (LE)"
+                                                                : "UTF-8",
+                  &y_off, W, chW);
+
+  snprintf(buf, 128, "%.2f %sB",
            (meta->length - 1) >= 1 << 30
                ? ((float)meta->length - 1) / ((float)(1 << 30))
            : (meta->length - 1) >= 1 << 20
@@ -143,12 +152,11 @@ void draw_info_text(GtkWidget *w, cairo_t *cr) {
            : (meta->length - 1) >= 1 << 10
                ? ((float)meta->length - 1) / ((float)(1 << 10))
                : (float)meta->length - 1,
-           (meta->length - 1) >= (1 << 30)   ? "Gi`"
+           (meta->length - 1) >= (1 << 30)   ? "Gi"
            : (meta->length - 1) >= (1 << 20) ? "Mi"
            : (meta->length - 1) >= (1 << 10) ? "Ki"
                                              : "");
-  draw_text(cr, 0, 100, w->allocation.width, 30, BLACK, buf, 15,
-            PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+  draw_meta_entry(cr, "size", buf, &y_off, W, chW);
 }
 
 void draw_info_image(GtkWidget *w, cairo_t *cr) {
@@ -156,7 +164,7 @@ void draw_info_image(GtkWidget *w, cairo_t *cr) {
   ImageMeta *meta = (ImageMeta *)doc.metadata;
   draw_text(cr, 0, 20, w->allocation.width, 40, BLACK, "[todo: infoimg]", 20,
             PANGO_WEIGHT_BOLD, 0.0, 0.5);
-  if (meta == nullptr)
+  if (meta == nullptr || meta->kind != DocKind::DOC_IMAGE)
     return;
 
   char buf[128] = {0};

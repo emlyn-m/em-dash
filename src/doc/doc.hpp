@@ -29,8 +29,8 @@ struct Strip {
 struct Doc {
   DocKind kind = DOC_NONE;
   int page = 0;
-  // px of `page` scrolled above the viewport
-  int scroll = 0;
+  // Fraction [0, 1) of `page`'s stride (height + GAP) scrolled above the viewport
+  float scroll = 0;
   int page_count = 0;
   bool rendering = false;
   bool failed = false;

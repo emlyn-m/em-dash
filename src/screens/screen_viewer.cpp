@@ -107,6 +107,10 @@ void draw_info_document(GtkWidget *w, cairo_t *cr) {
   draw_meta_entry(cr, "title", meta->document_title, &y_off, W, chW);
   snprintf(buf, 128, "%d | %d", doc.page + 1, doc.page_count);
   draw_meta_entry(cr, "page", buf, &y_off, W, chW);
+  snprintf(buf, 128, "(%.1f%%)",
+           100 * ((float)doc.page + (float)doc.scroll) / (float)doc.page_count);
+  draw_text(cr, 0, y_off - 29, W, 19, MUTED, buf, 16, PANGO_WEIGHT_BOLD, 1.0,
+            0.5);
   draw_meta_entry(cr, "author", meta->author, &y_off, W, chW);
   draw_meta_entry(cr, "subject", meta->subject, &y_off, W, chW);
   draw_meta_entry(cr, "keywords", meta->keywords, &y_off, W, chW);
@@ -311,10 +315,10 @@ GtkWidget *build_viewer_screen() {
                        GINT_TO_POINTER(SCREEN_MAIN)),
       30, 30);
 
-  GtkWidget *pull = detail::new_area(120, 31);
+  GtkWidget *pull = detail::new_area(120, 40);
   g_signal_connect(pull, "expose-event", G_CALLBACK(draw_pull), nullptr);
   detail::make_clickable(pull, pull_press, nullptr);
-  put(pull, 190, 1019);
+  put(pull, 190, 1010);
 
   GtkWidget *info = detail::new_area(280, 600);
   g_signal_connect(info, "expose-event", G_CALLBACK(draw_info), nullptr);

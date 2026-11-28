@@ -283,7 +283,8 @@ struct MupdfBackend : doc_detail::Backend {
   void scroll(Doc &d, int dy) override {
     if (!strip_page(d.page))
       return;
-    int page = d.page, y = d.scroll + dy;
+    int page = d.page;
+    int y = static_cast<int>(d.scroll * stride(page)) + dy;
     while (y < 0 && strip_page(page - 1))
       y += stride(--page);
     while (y >= stride(page) && page + 1 < d.page_count &&
@@ -303,7 +304,7 @@ struct MupdfBackend : doc_detail::Backend {
     if (extent != INT_MAX)
       y = std::min(y, extent - g_h);
     d.page = page;
-    d.scroll = std::max(y, 0);
+    d.scroll = static_cast<float>(std::max(y, 0)) / stride(page);
   }
 };
 

@@ -8,6 +8,7 @@ assets/**/priv-*
 # caches
 .cache/
 __pycache__/
+.claude/**/*
 
 # deps
 node_modules/

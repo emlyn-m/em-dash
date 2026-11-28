@@ -55,7 +55,8 @@ DocKind sniff(const std::string &path) {
     return DOC_IMAGE;
   }
 
-  if (n > 0 && !memchr(buf, 0, n))
+  buf[511] = 0;
+  if (n > 0 && detect_enc((char *)buf) != TextEncoding::ENC_UNKNOWN)
     return DOC_TEXT;
 
   return DOC_NONE;

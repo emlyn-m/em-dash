@@ -4,7 +4,6 @@
 #include "doc/image.hpp"
 #include "doc/mupdf.hpp"
 #include "doc/text.hpp"
-#include "log.hpp"
 #include "pango/pango-font.h"
 #include "screens/nav.hpp"
 #include "screens/screens.hpp"
@@ -102,14 +101,16 @@ void draw_info_document(GtkWidget *w, cairo_t *cr) {
   int chW = extents.x_advance;
   int y_off = 0;
 
+  char buf[128] = {0};
   draw_meta_entry(cr, "format", meta->format, &y_off, W, chW);
   draw_meta_entry(cr, "title", meta->document_title, &y_off, W, chW);
+  snprintf(buf, 128, "%d | %d", doc.page + 1, doc.page_count);
+  draw_meta_entry(cr, "page", buf, &y_off, W, chW);
   draw_meta_entry(cr, "author", meta->author, &y_off, W, chW);
   draw_meta_entry(cr, "subject", meta->subject, &y_off, W, chW);
   draw_meta_entry(cr, "keywords", meta->keywords, &y_off, W, chW);
   draw_meta_entry(cr, "creator", meta->creator, &y_off, W, chW);
   draw_meta_entry(cr, "producer", meta->producer, &y_off, W, chW);
-  char buf[128] = {0};
   struct tm *tm = gmtime(&meta->created_at);
   strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tm);
   draw_meta_entry(cr, "created", buf, &y_off, W, chW);
@@ -136,13 +137,36 @@ void draw_info_text(GtkWidget *w, cairo_t *cr) {
   int y_off = 0;
 
   char buf[128] = {0};
-  draw_meta_entry(cr, "encoding",
-                  meta->enc == TextEncoding::ENC_ASCII          ? "ascii"
-                  : meta->enc == TextEncoding::ENC_UNKNOWN      ? "unknown"
-                  : meta->enc == TextEncoding::ENC_UTF16_BE_BOM ? "UTF-16 (BE)"
-                  : meta->enc == TextEncoding::ENC_UTF16_LE_BOM ? "UTF-16 (LE)"
-                                                                : "UTF-8",
-                  &y_off, W, chW);
+  snprintf(buf, 128, "%d | %d", doc.page + 1, doc.page_count);
+  draw_meta_entry(cr, "page", buf, &y_off, W, chW);
+  const char *enc;
+  switch (meta->enc) {
+  case ui::TextEncoding::ENC_UNKNOWN:
+    enc = "unknown";
+    break;
+  case ui::TextEncoding::ENC_ASCII:
+    enc = "ASCII";
+    break;
+  case ui::TextEncoding::ENC_UTF8_BOM:
+    enc = "UTF-8";
+    break;
+  case ui::TextEncoding::ENC_UTF8:
+    enc = "UTF-8 (assumed)";
+    break;
+  case ui::TextEncoding::ENC_UTF16_LE_BOM:
+    enc = "UTF-16 (LE)";
+    break;
+  case ui::TextEncoding::ENC_UTF16_BE_BOM:
+    enc = "UTF-16 (BE)";
+    break;
+  case ui::TextEncoding::ENC_UTF16:
+    enc = "UTF-16 (assumed)";
+    break;
+  }
+  draw_meta_entry(cr, "original encoding", enc, &y_off, W, chW);
+
+  snprintf(buf, 128, "%ld chars", meta->true_length);
+  draw_meta_entry(cr, "length", buf, &y_off, W, chW);
 
   snprintf(buf, 128, "%.2f %sB",
            (meta->length - 1) >= 1 << 30

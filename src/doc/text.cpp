@@ -24,55 +24,51 @@ std::vector<std::string> g_pages;
 int g_cols = 1, g_rows = 1;
 TextMeta g_metadata;
 
-TextEncoding find_enc(std::string body) {
-  uint8_t *body_c = (uint8_t *)body.c_str();
-  if (body.length() >= 3 && body_c[0] == 0xef && body_c[1] == 0xbb &&
-      body_c[2] == 0xbf) {
-    return TextEncoding::ENC_UTF8;
-  } else if (body.length() >= 2 && body_c[0] == 0xff && body_c[0] == 0xfe) {
-    return TextEncoding::ENC_UTF16_LE_BOM;
-  } else if (body.length() >= 2 && body_c[0] == 0xfe && body_c[1] == 0xff) {
-    return TextEncoding::ENC_UTF16_BE_BOM;
+void utf16_to_utf8(std::string &data, ssize_t size) {
+  const char *data_c = data.c_str();
+  ssize_t size16 = size / 2;
+  gunichar2 buf16[size16];
+  memcpy(buf16, data_c, size);
+  GError *error = NULL;
+  char *buf8 = g_utf16_to_utf8(buf16, size16, NULL, NULL, &error);
+  if (buf8 == NULL) {
+    LOG(PRI_ERR, "failed to convert utf16->utf8: %s\n", error->message);
+    return;
   }
-
-  int extra_bytes;
-  bool ascii = true;
-  for (int i = 0; i < body.length(); i++) {
-    if (body_c[i] <= 0x7f) {
-      i++;
-      continue;
-    }
-
-    ascii = false;
-    if ((body_c[i] & 0xe0) == 0xc0)
-      extra_bytes = 1;
-    else if ((body_c[i] & 0xf0) == 0xe0)
-      extra_bytes = 2;
-    else if ((body_c[i] & 0xf8) == 0xf0)
-      extra_bytes = 3;
-    else
-      return TextEncoding::ENC_UNKNOWN;
-
-    if (i + extra_bytes >= body.length())
-      return ENC_UNKNOWN;
-
-    for (int j = 1; j <= extra_bytes; j++) {
-      if ((body_c[i + j] & 0xC0) != 0x80) {
-        return ENC_UNKNOWN;
-      }
-    }
-    i += extra_bytes + 1;
+  int utf8_len = strlen(buf8);
+  char *utf8_out = data.data();
+  for (int i = 0; i < utf8_len; i++) {
+    utf8_out[i] = buf8[i];
   }
-
-  return ascii ? ENC_ASCII : ENC_UTF8;
+  data.resize(utf8_len);
 }
 
-void populate_metadata(std::string body) {
-  g_metadata.enc = find_enc(body);
+unsigned long char_length(std::string body, TextEncoding enc) {
+  if (enc == TextEncoding::ENC_UNKNOWN || enc == TextEncoding::ENC_ASCII) {
+    return body.length();
+  }
+  const unsigned char *buf = (const unsigned char *)body.c_str();
+
+  unsigned long l = 0;
+  for (int i = 0; i < body.size(); i++) {
+    if ((buf[i] & 0xfc) == 0xdc)
+      continue; // skip low surrogates
+    if ((buf[i] & 0xc0) == 0x80)
+      continue; // skip continuation bytes
+
+    l++;
+  }
+
+  return l;
+}
+
+void populate_metadata(std::string body, TextEncoding enc) {
+  g_metadata.enc = enc;
   g_metadata.length = body.length();
+  g_metadata.true_length = char_length(body, g_metadata.enc);
 }
 
-bool read_file(const std::string &path, std::string &out) {
+bool read_file(const std::string &path, std::string &out, TextEncoding *enc) {
   FILE *f = fopen(path.c_str(), "rb");
   if (!f) {
     LOG(PRI_ERR, "text: can't open %s\n", path.c_str());
@@ -81,11 +77,35 @@ bool read_file(const std::string &path, std::string &out) {
   out.resize(MAX_BYTES);
   out.resize(fread(&out[0], 1, MAX_BYTES, f));
   fclose(f);
-  // MAX_BYTES can split a codepoint, and pango drops the whole layout on
-  // invalid utf-8.
+
+  *enc = detect_enc(out);
+  if (*enc == ENC_ASCII) {
+    return true;
+  }
+
   const gchar *end;
-  if (!g_utf8_validate(out.data(), out.size(), &end))
+  if (((__BYTE_ORDER__ == __BIG_ENDIAN) && *enc == ENC_UTF16_LE_BOM) ||
+      ((__BYTE_ORDER__ == __LITTLE_ENDIAN) && *enc == ENC_UTF16_BE_BOM)) {
+    char swp;
+    char *data = out.data();
+    for (int i = 2; i < out.size(); i += 2) {
+      swp = data[i];
+      data[i] = data[i + 1];
+      data[i + 1] = swp;
+    }
+  }
+  if ((*enc == ENC_UTF16_LE_BOM || *enc == ENC_UTF16_BE_BOM)) {
+    utf16_to_utf8(out, out.size());
+  }
+  int utf8_valid = g_utf8_validate(out.data(), out.size(), &end);
+  if (end - out.data() == 0) {
+    *enc = ENC_UTF16;
+    utf16_to_utf8(out, out.size());
+    utf8_valid = g_utf8_validate(out.data(), out.size(), &end);
+  }
+  if (!utf8_valid) {
     out.resize(end - out.data());
+  }
   return true;
 }
 
@@ -117,8 +137,7 @@ void measure_grid(int w, int h) {
 
 // Breaks are baked in rather than left to pango's wrap, so a font metric
 // mismatch can only clip the right edge, never overflow a page.
-std::vector<std::string> paginate(const std::string &body, int cols,
-                                  int rows) {
+std::vector<std::string> paginate(const std::string &body, int cols, int rows) {
   std::vector<std::string> pages(1);
   int col = 0, row = 0;
   auto newline = [&] {
@@ -165,8 +184,9 @@ struct TextBackend : doc_detail::Backend {
     g_pages.clear();
     std::thread([gen, path, cols = g_cols, rows = g_rows] {
       std::string body;
-      bool ok = read_file(path, body);
-      populate_metadata(body);
+      TextEncoding original_enc;
+      bool ok = read_file(path, body, &original_enc);
+      populate_metadata(body, original_enc);
       auto pages = paginate(body, cols, rows);
       post_to_main([gen, ok, pages = std::move(pages)]() mutable {
         doc_detail::finish(gen, pages.size(), &g_metadata, ok,
@@ -191,6 +211,51 @@ std::string_view text_page() {
   const size_t page = doc_state().page;
   return page < g_pages.size() ? std::string_view(g_pages[page])
                                : std::string_view();
+}
+
+TextEncoding detect_enc(std::string body) {
+  uint8_t *body_c = (uint8_t *)body.c_str();
+
+  if (body.length() >= 3 && body_c[0] == 0xef && body_c[1] == 0xbb &&
+      body_c[2] == 0xbf) {
+    return TextEncoding::ENC_UTF8_BOM;
+  } else if (body.length() >= 2 && body_c[0] == 0xff && body_c[1] == 0xfe) {
+    return TextEncoding::ENC_UTF16_LE_BOM;
+  } else if (body.length() >= 2 && body_c[0] == 0xfe && body_c[1] == 0xff) {
+    return TextEncoding::ENC_UTF16_BE_BOM;
+  }
+
+  int extra_bytes;
+  bool ascii = true;
+  for (int i = 0; i < body.length(); i++) {
+    if (body_c[i] <= 0x7f) {
+      continue;
+    }
+
+    ascii = false;
+    if ((body_c[i] & 0xe0) == 0xc0)
+      extra_bytes = 1;
+    else if ((body_c[i] & 0xf0) == 0xe0)
+      extra_bytes = 2;
+    else if ((body_c[i] & 0xf8) == 0xf0)
+      extra_bytes = 3;
+    else {
+      return TextEncoding::ENC_UNKNOWN;
+    }
+
+    if (i + extra_bytes >= body.length()) {
+      break; // may be called on a clipped segment
+    }
+
+    for (int j = 1; j <= extra_bytes; j++) {
+      if ((body_c[i + j] & 0xC0) != 0x80) {
+        return ENC_UNKNOWN;
+      }
+    }
+    i += extra_bytes;
+  }
+
+  return ascii ? ENC_ASCII : ENC_UTF8;
 }
 
 } // namespace ui

@@ -321,7 +321,7 @@ GtkWidget *build_viewer_screen() {
   put(info, 30, 100);
 
   GtkWidget *views[N_DOC_KINDS];
-  views[DOC_PAGED] = make_raster_view(PAGE_W, PAGE_H, mupdf_page);
+  views[DOC_PAGED] = make_strip_view(PAGE_W, PAGE_H);
   views[DOC_TEXT] = make_text_view(PAGE_W, PAGE_H);
   views[DOC_IMAGE] = make_raster_view(PAGE_W, PAGE_H, image_raster);
 

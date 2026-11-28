@@ -118,6 +118,7 @@ bool doc_open(const std::string &path) {
   g_path = path;
   g_doc.kind = kind;
   g_doc.page = 0;
+  g_doc.scroll = 0;
   g_doc.page_count = 0;
   g_doc.failed = false;
   g_doc.unsupported = false;
@@ -132,7 +133,19 @@ void doc_goto(int page) {
   if (page == g_doc.page)
     return;
   g_doc.page = page;
+  g_doc.scroll = 0;
   request(false);
+}
+
+void doc_scroll(int dy) {
+  if (g_doc.page_count <= 0)
+    return;
+  const int page = g_doc.page;
+  backend_for(g_doc.kind)->scroll(g_doc, dy);
+  if (g_doc.page != page)
+    request(false);
+  else
+    doc_detail::notify();
 }
 
 const Doc &doc_state() { return g_doc; }

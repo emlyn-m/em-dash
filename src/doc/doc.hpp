@@ -8,10 +8,9 @@
 
 // Format-agnostic document state. Each DocKind is served by a backend in
 // doc/<kind>.cpp which owns its own rendered output; results land on the main
-// thread as with weather.
+// thread (see weather).
 namespace ui {
 
-// Doubles as the viewer screen's notebook page index.
 enum DocKind { DOC_NONE = -1, DOC_PAGED = 0, DOC_TEXT, DOC_IMAGE, N_DOC_KINDS };
 
 struct Raster {
@@ -20,9 +19,18 @@ struct Raster {
   std::shared_ptr<const std::vector<unsigned char>> bgrx;
 };
 
+// Consecutive rendered pages starting at page `first`.
+struct Strip {
+  static constexpr int GAP = 12;
+  int first = 0;
+  std::vector<Raster> pages;
+};
+
 struct Doc {
   DocKind kind = DOC_NONE;
   int page = 0;
+  // px of `page` scrolled above the viewport
+  int scroll = 0;
   int page_count = 0;
   bool rendering = false;
   bool failed = false;
@@ -36,20 +44,17 @@ struct Doc {
 // Content is fit into (w, h). Call once.
 void doc_start(int w, int h, std::function<void()> on_update);
 
-// Kind comes from content only - paths are opaque, never read for info.
-// False (and nothing changes) if no backend handles the content.
 bool doc_open(const std::string &path);
 void doc_goto(int page);
+void doc_scroll(int dy);
 
-// Pulls a document from LOG_IP:LOG_PORT (read until EOF) into `path`, then
-// opens it. Serve with e.g. `nc -lN <port> < doc.pdf`.
 void doc_fetch(const std::string &path);
 
 // Main-thread only.
 const Doc &doc_state();
 
 // Per-backend output, main-thread only.
-const Raster &mupdf_page();
+const Strip &mupdf_strip();
 const Raster &image_raster();
 std::string_view text_page();
 

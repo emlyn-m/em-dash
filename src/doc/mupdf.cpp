@@ -8,7 +8,9 @@
 #include <mupdf/fitz.h>
 
 #include <algorithm>
+#include <climits>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -26,7 +28,7 @@ struct Request {
   bool reopen;
 };
 
-Raster g_page;
+Strip g_strip;
 MupdfMeta g_metadata;
 int g_w = 0, g_h = 0;
 
@@ -170,6 +172,7 @@ void worker() {
   fz_document *doc = nullptr;
   std::string open_path;
   int count = 0;
+  std::map<int, Raster> cache;
 
   for (;;) {
     Request req;
@@ -185,19 +188,58 @@ void worker() {
       count = 0;
       doc = open_doc(ctx, req.path.c_str(), &count);
       open_path = req.path;
+      cache.clear();
       LOG(PRI_INF, "mupdf: opened %s (%d pages)\n", req.path.c_str(), count);
     }
 
-    Raster page;
-    bool ok = doc && req.page < count && render_page(ctx, doc, req.page, page);
-    post_to_main([req, count, ok, page = std::move(page)] {
-      doc_detail::finish(req.gen, count, &g_metadata, ok, [&] {
-        if (ok)
-          g_page = page;
+    // One page above the top for scrolling back, and enough below that any
+    // scroll within the top page stays covered.
+    Strip strip{std::max(0, req.page - 1), {}};
+    std::map<int, Raster> kept;
+    bool ok = false;
+    size_t published = 0;
+    auto publish = [&] {
+      published = strip.pages.size();
+      post_to_main([req, count, ok, strip] {
+        doc_detail::finish(req.gen, count, &g_metadata, ok,
+                           [&] { g_strip = strip; });
       });
-    });
+    };
+
+    for (int n = strip.first, below = 0; doc && n < count && below < g_h;
+         n++) {
+      Raster r;
+      if (auto it = cache.find(n); it != cache.end())
+        r = it->second;
+      else if (!render_page(ctx, doc, n, r)) {
+        if (n >= req.page)
+          break;
+        strip = Strip{n + 1, {}};
+        continue;
+      }
+      kept[n] = r;
+      strip.pages.push_back(r);
+      if (n > req.page)
+        below += r.h + Strip::GAP;
+      if (n == req.page) {
+        ok = true;
+        publish();
+      }
+    }
+    cache = std::move(kept);
+    if (!ok || strip.pages.size() != published)
+      publish();
   }
 }
+
+const Raster *strip_page(int n) {
+  const int i = n - g_strip.first;
+  return i >= 0 && i < static_cast<int>(g_strip.pages.size())
+             ? &g_strip.pages[i]
+             : nullptr;
+}
+
+int stride(int n) { return strip_page(n)->h + Strip::GAP; }
 
 struct MupdfBackend : doc_detail::Backend {
   void start(int w, int h) override {
@@ -225,7 +267,7 @@ struct MupdfBackend : doc_detail::Backend {
   void request(unsigned gen, const std::string &path, int page,
                bool reopen) override {
     if (reopen)
-      g_page = Raster{};
+      g_strip = Strip{};
     {
       std::lock_guard<std::mutex> lk(g_mu);
       // A goto coalesced over an unread open must keep its reopen.
@@ -236,7 +278,33 @@ struct MupdfBackend : doc_detail::Backend {
     g_cv.notify_one();
   }
 
-  void close() override { g_page = Raster{}; }
+  void close() override { g_strip = Strip{}; }
+
+  void scroll(Doc &d, int dy) override {
+    if (!strip_page(d.page))
+      return;
+    int page = d.page, y = d.scroll + dy;
+    while (y < 0 && strip_page(page - 1))
+      y += stride(--page);
+    while (y >= stride(page) && page + 1 < d.page_count &&
+           strip_page(page + 1))
+      y -= stride(page++);
+
+    // Unrendered pages before the end mean there's more below, so only clamp
+    // once the strip reaches the last page.
+    int extent = -Strip::GAP;
+    for (int n = page; n < d.page_count; n++) {
+      if (!strip_page(n)) {
+        extent = INT_MAX;
+        break;
+      }
+      extent += stride(n);
+    }
+    if (extent != INT_MAX)
+      y = std::min(y, extent - g_h);
+    d.page = page;
+    d.scroll = std::max(y, 0);
+  }
 };
 
 } // namespace
@@ -248,6 +316,6 @@ Backend &mupdf_backend() {
 }
 } // namespace doc_detail
 
-const Raster &mupdf_page() { return g_page; }
+const Strip &mupdf_strip() { return g_strip; }
 
 } // namespace ui

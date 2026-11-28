@@ -16,6 +16,8 @@ struct Backend {
   virtual void request(unsigned gen, const std::string &path, int page,
                        bool reopen) = 0;
   virtual void close() {}
+  // Main thread only - triggers request()
+  virtual void scroll(Doc &, int) {}
 };
 
 Backend &mupdf_backend();

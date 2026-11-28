@@ -7,6 +7,8 @@ namespace ui {
 
 namespace {
 
+constexpr double SCROLL_STEP = 1. / 3.;
+
 void paint_status(cairo_t *cr, int W, int H) {
   const Doc &d = doc_state();
   if (d.failed) {
@@ -20,6 +22,15 @@ void paint_status(cairo_t *cr, int W, int H) {
   }
 }
 
+void paint_raster(cairo_t *cr, const Raster &p, int x, int y) {
+  cairo_surface_t *img = cairo_image_surface_create_for_data(
+      const_cast<unsigned char *>(p.bgrx->data()), CAIRO_FORMAT_RGB24, p.w, p.h,
+      p.w * 4);
+  cairo_set_source_surface(cr, img, x, y);
+  cairo_paint(cr);
+  cairo_surface_destroy(img);
+}
+
 gboolean draw_raster_view(GtkWidget *w, GdkEventExpose *, gpointer src) {
   const Raster &p = reinterpret_cast<RasterSource>(src)();
   const int W = w->allocation.width, H = w->allocation.height;
@@ -27,17 +38,33 @@ gboolean draw_raster_view(GtkWidget *w, GdkEventExpose *, gpointer src) {
   cairo_t *cr = detail::begin_paint(w);
   paint_dots_at(cr, W, H, w->allocation.x, w->allocation.y);
 
-  if (p.bgrx) {
-    const int x = (W - p.w) / 2, y = (H - p.h) / 2;
-    cairo_surface_t *img = cairo_image_surface_create_for_data(
-        const_cast<unsigned char *>(p.bgrx->data()), CAIRO_FORMAT_RGB24, p.w,
-        p.h, p.w * 4);
-    cairo_set_source_surface(cr, img, x, y);
-    cairo_paint(cr);
-    cairo_surface_destroy(img);
-  } else {
+  if (p.bgrx)
+    paint_raster(cr, p, (W - p.w) / 2, (H - p.h) / 2);
+  else
     paint_status(cr, W, H);
+
+  cairo_destroy(cr);
+  return TRUE;
+}
+
+gboolean draw_strip_view(GtkWidget *w, GdkEventExpose *, gpointer) {
+  const Doc &d = doc_state();
+  const Strip &s = mupdf_strip();
+  const int W = w->allocation.width, H = w->allocation.height;
+
+  cairo_t *cr = detail::begin_paint(w);
+  paint_dots_at(cr, W, H, w->allocation.x, w->allocation.y);
+
+  bool drawn = false;
+  for (int i = d.page - s.first, y = -d.scroll;
+       y < H && i >= 0 && i < static_cast<int>(s.pages.size()); i++) {
+    const Raster &p = s.pages[i];
+    paint_raster(cr, p, (W - p.w) / 2, y);
+    y += p.h + Strip::GAP;
+    drawn = true;
   }
+  if (!drawn)
+    paint_status(cr, W, H);
 
   cairo_destroy(cr);
   return TRUE;
@@ -79,6 +106,15 @@ gboolean doc_view_press(GtkWidget *w, GdkEventButton *e, gpointer) {
   return TRUE;
 }
 
+gboolean strip_press(GtkWidget *w, GdkEventButton *e, gpointer) {
+  // Quick taps also emit GDK_2BUTTON_PRESS, which would double-step.
+  if (e->type != GDK_BUTTON_PRESS)
+    return TRUE;
+  const int step = w->allocation.height * SCROLL_STEP;
+  doc_scroll(e->y < w->allocation.height / 3 ? -step : step);
+  return TRUE;
+}
+
 } // namespace
 
 GtkWidget *make_raster_view(int w, int h, RasterSource src) {
@@ -86,6 +122,14 @@ GtkWidget *make_raster_view(int w, int h, RasterSource src) {
   g_signal_connect(a, "expose-event", G_CALLBACK(draw_raster_view),
                    reinterpret_cast<gpointer>(src));
   detail::make_clickable(a, doc_view_press, nullptr);
+  return a;
+}
+
+GtkWidget *make_strip_view(int w, int h) {
+  GtkWidget *a = detail::new_area(w, h);
+  g_signal_connect(a, "expose-event", G_CALLBACK(draw_strip_view), nullptr);
+  gtk_widget_add_events(a, GDK_BUTTON_PRESS_MASK);
+  g_signal_connect(a, "button-press-event", G_CALLBACK(strip_press), nullptr);
   return a;
 }
 

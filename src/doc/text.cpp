@@ -5,11 +5,13 @@
 #include "log.hpp"
 #include "theme.hpp"
 
+#include <endian.h>
 #include <glib.h>
 #include <pango/pangocairo.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -24,8 +26,35 @@ std::vector<std::string> g_pages;
 int g_cols = 1, g_rows = 1;
 TextMeta g_metadata;
 
-void utf16_to_utf8(std::string &data, ssize_t size) {
+void utf16_ensure_le(std::string &data, TextEncoding enc) {
+  size_t size = data.size();
+  char *buf = (char *)data.data();
+
+  int big_endian;
+  if (enc == ENC_UTF16_LE_BOM)
+    return;
+  if (enc == ENC_UTF16_BE_BOM)
+    big_endian = 1;
+  if (enc == ENC_UTF16) {
+    int null_parity[2] = {0, 0};
+    for (int i = 0; i < size; i++)
+      null_parity[i % 2] += (buf[i] == 0);
+    big_endian = null_parity[0] > null_parity[1];
+  }
+
+  if (big_endian) {
+    uint8_t tmp;
+    for (int i = 0; i < size; i += 2) {
+      tmp = buf[i];
+      buf[i] = buf[i + 1];
+      buf[i + 1] = tmp;
+    }
+  }
+}
+
+void utf16_to_utf8(std::string &data) {
   const char *data_c = data.c_str();
+  size_t size = data.size();
   ssize_t size16 = size / 2;
   gunichar2 buf16[size16];
   memcpy(buf16, data_c, size);
@@ -84,23 +113,19 @@ bool read_file(const std::string &path, std::string &out, TextEncoding *enc) {
   }
 
   const gchar *end;
-  if (((__BYTE_ORDER__ == __BIG_ENDIAN) && *enc == ENC_UTF16_LE_BOM) ||
-      ((__BYTE_ORDER__ == __LITTLE_ENDIAN) && *enc == ENC_UTF16_BE_BOM)) {
-    char swp;
-    char *data = out.data();
-    for (int i = 2; i < out.size(); i += 2) {
-      swp = data[i];
-      data[i] = data[i + 1];
-      data[i + 1] = swp;
+  if (*enc == ENC_UTF16_BE_BOM || *enc == ENC_UTF16 ||
+      *enc == ENC_UTF16_LE_BOM) {
+    utf16_ensure_le(out, *enc);
+    for (int i = 0; i < 10; i++) {
+      printf("%04hx ", (out.c_str())[i]);
     }
-  }
-  if ((*enc == ENC_UTF16_LE_BOM || *enc == ENC_UTF16_BE_BOM)) {
-    utf16_to_utf8(out, out.size());
+    printf("\n");
+    utf16_to_utf8(out);
   }
   int utf8_valid = g_utf8_validate(out.data(), out.size(), &end);
   if (end - out.data() == 0) {
     *enc = ENC_UTF16;
-    utf16_to_utf8(out, out.size());
+    utf16_to_utf8(out);
     utf8_valid = g_utf8_validate(out.data(), out.size(), &end);
   }
   if (!utf8_valid) {

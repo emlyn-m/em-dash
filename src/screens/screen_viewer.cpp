@@ -11,6 +11,7 @@
 #include "widgets/common.hpp"
 #include "widgets/widgets.hpp"
 #include <cmath>
+#include <cstring>
 #include <ctime>
 
 namespace ui {
@@ -296,6 +297,10 @@ void on_shown(GtkWidget *, gpointer) {
 } // namespace
 
 GtkWidget *build_viewer_screen() {
+  // clear viewer cache
+  char cache_clear[256] = {0};
+  snprintf(cache_clear, 256, "rm -rf %s", get_attr_str("VIEWER_TMPDOC_PATH"));
+  system(cache_clear);
   GtkWidget *fixed = gtk_fixed_new();
   auto put = [fixed](GtkWidget *child, int x, int y) {
     gtk_fixed_put(GTK_FIXED(fixed), child, x, y);

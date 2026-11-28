@@ -239,7 +239,8 @@ gboolean draw_info(GtkWidget *w, GdkEventExpose *, gpointer) {
     draw_info_image(w, cr);
     break;
   case DOC_NONE:
-    draw_info_unsupported(w, cr);
+    if (d.unsupported)
+      draw_info_unsupported(w, cr);
     break;
   case N_DOC_KINDS:
     break;

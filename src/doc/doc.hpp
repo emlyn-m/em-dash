@@ -26,6 +26,7 @@ struct Doc {
   int page_count = 0;
   bool rendering = false;
   bool failed = false;
+  bool unsupported = false;
 
   bool fetching = false;
   bool fetch_failed = false;

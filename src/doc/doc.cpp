@@ -33,13 +33,9 @@ doc_detail::Backend *backend_for(DocKind kind) {
   }
 }
 
-DocKind sniff(const std::string &path) {
+DocKind sniff(FILE *f) {
   unsigned char buf[512];
-  FILE *f = fopen(path.c_str(), "rb");
-  if (!f)
-    return DOC_NONE;
   size_t n = fread(buf, 1, sizeof buf, f);
-  fclose(f);
 
   auto starts = [&](const char *magic, size_t len) {
     return n >= len && !memcmp(buf, magic, len);
@@ -103,9 +99,17 @@ void doc_start(int w, int h, std::function<void()> on_update) {
 }
 
 bool doc_open(const std::string &path) {
-  DocKind kind = sniff(path);
+  FILE *f = fopen(path.c_str(), "rb");
+  if (!f) {
+    LOG(PRI_WRN, "doc: can't open %s\n", path.c_str());
+    return false;
+  }
+  DocKind kind = sniff(f);
+  fclose(f);
   if (kind == DOC_NONE) {
     LOG(PRI_WRN, "doc: no backend for %s\n", path.c_str());
+    g_doc.unsupported = true;
+    doc_detail::notify();
     return false;
   }
   if (g_doc.kind != DOC_NONE && g_doc.kind != kind)
@@ -116,6 +120,7 @@ bool doc_open(const std::string &path) {
   g_doc.page = 0;
   g_doc.page_count = 0;
   g_doc.failed = false;
+  g_doc.unsupported = false;
   request(true);
   return true;
 }

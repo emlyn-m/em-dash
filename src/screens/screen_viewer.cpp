@@ -27,7 +27,7 @@ gboolean draw_backdrop(GtkWidget *w, GdkEventExpose *, gpointer) {
   paint_dots(cr, w->allocation.width, w->allocation.height);
 
   set_rgb(cr, BLACK);
-  cairo_rectangle(cr, 330, 30, 10, 1020);
+  cairo_rectangle(cr, 330, 30, 2, 1020);
   cairo_fill(cr);
 
   cairo_destroy(cr);
@@ -309,7 +309,7 @@ GtkWidget *build_viewer_screen() {
   GtkWidget *pull = detail::new_area(120, 31);
   g_signal_connect(pull, "expose-event", G_CALLBACK(draw_pull), nullptr);
   detail::make_clickable(pull, pull_press, nullptr);
-  put(pull, 190, 30);
+  put(pull, 190, 1019);
 
   GtkWidget *info = detail::new_area(280, 600);
   g_signal_connect(info, "expose-event", G_CALLBACK(draw_info), nullptr);

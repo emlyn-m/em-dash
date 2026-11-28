@@ -222,7 +222,7 @@ int logs_cb(GtkWidget *w, GdkEventButton *, gpointer) {
 }
 
 GtkWidget *make_logs() {
-  GtkWidget *lg = detail::new_area(236, 50);
+  GtkWidget *lg = detail::new_area(114, 50);
   g_signal_connect(lg, "expose-event", G_CALLBACK(draw_logs), NULL);
   detail::make_clickable(lg, logs_cb, NULL);
   return lg;
@@ -301,14 +301,14 @@ GtkWidget *build_main_screen() {
 
   put(fixed, make_button(" launcher", 245, 50, 14, 0.0, quit_press, nullptr),
       1165, 189);
-  put(fixed,
-      make_button(" viewer", 245, 50, 14, 0.0, nav_press,
-                  GINT_TO_POINTER(SCREEN_VIEWER)),
-      655, 189);
 
   // Shell controls
   GtkWidget *logs = make_logs();
   put(fixed, logs, 50, 915);
+  put(fixed,
+      make_button("viewer", 114, 50, 14, 0.0, nav_press,
+                  GINT_TO_POINTER(SCREEN_VIEWER)),
+      173, 915);
 
   GtkWidget *shell = make_shell();
   put(fixed, shell, 50, 976);

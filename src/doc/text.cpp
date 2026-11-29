@@ -5,14 +5,12 @@
 #include "log.hpp"
 #include "theme.hpp"
 
-#include <endian.h>
 #include <glib.h>
 #include <pango/pangocairo.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -34,74 +32,55 @@ double g_line_px = 1;
 TextMeta g_metadata;
 
 void utf16_ensure_le(std::string &data, TextEncoding enc) {
-  size_t size = data.size();
-  char *buf = (char *)data.data();
+  const size_t size = data.size();
+  char *buf = data.data();
 
-  int big_endian;
-  if (enc == ENC_UTF16_LE_BOM)
-    return;
-  if (enc == ENC_UTF16_BE_BOM)
-    big_endian = 1;
+  bool big_endian = enc == ENC_UTF16_BE_BOM;
   if (enc == ENC_UTF16) {
-    int null_parity[2] = {0, 0};
-    for (int i = 0; i < size; i++)
+    size_t null_parity[2] = {0, 0};
+    for (size_t i = 0; i < size; i++)
       null_parity[i % 2] += (buf[i] == 0);
     big_endian = null_parity[0] > null_parity[1];
   }
 
-  if (big_endian) {
-    uint8_t tmp;
-    for (int i = 0; i < size; i += 2) {
-      tmp = buf[i];
-      buf[i] = buf[i + 1];
-      buf[i + 1] = tmp;
-    }
-  }
+  if (big_endian)
+    for (size_t i = 0; i + 1 < size; i += 2)
+      std::swap(buf[i], buf[i + 1]);
 }
 
-void utf16_to_utf8(std::string &data) {
-  const char *data_c = data.c_str();
-  size_t size = data.size();
-  ssize_t size16 = size / 2;
-  gunichar2 buf16[size16];
-  memcpy(buf16, data_c, size);
-  GError *error = NULL;
-  char *buf8 = g_utf16_to_utf8(buf16, size16, NULL, NULL, &error);
-  if (buf8 == NULL) {
+bool utf16_to_utf8(std::string &data) {
+  const auto *src = reinterpret_cast<const gunichar2 *>(data.data());
+  glong read = 0, written = 0;
+  GError *error = nullptr;
+  gchar *buf8 = g_utf16_to_utf8(src, data.size() / 2, &read, &written, &error);
+  // Keep everything before the first invalid unit
+  if (!buf8 && read > 0) {
+    g_clear_error(&error);
+    buf8 = g_utf16_to_utf8(src, read, nullptr, &written, &error);
+  }
+  if (!buf8) {
     LOG(PRI_ERR, "failed to convert utf16->utf8: %s\n", error->message);
-    return;
+    g_error_free(error);
+    return false;
   }
-  int utf8_len = strlen(buf8);
-  char *utf8_out = data.data();
-  for (int i = 0; i < utf8_len; i++) {
-    utf8_out[i] = buf8[i];
-  }
-  data.resize(utf8_len);
+  data.assign(buf8, written);
+  g_free(buf8);
+  return true;
 }
 
-unsigned long char_length(std::string body, TextEncoding enc) {
-  if (enc == TextEncoding::ENC_UNKNOWN || enc == TextEncoding::ENC_ASCII) {
-    return body.length();
-  }
-  const unsigned char *buf = (const unsigned char *)body.c_str();
-
+unsigned long char_length(const std::string &body) {
   unsigned long l = 0;
-  for (int i = 0; i < body.size(); i++) {
-    if ((buf[i] & 0xfc) == 0xdc)
-      continue; // skip low surrogates
-    if ((buf[i] & 0xc0) == 0x80)
-      continue; // skip continuation bytes
-
-    l++;
-  }
-
+  for (unsigned char c : body)
+    l += (c & 0xc0) != 0x80;
   return l;
 }
 
-void populate_metadata(std::string body, TextEncoding enc) {
-  g_metadata.enc = enc;
-  g_metadata.length = body.length();
-  g_metadata.true_length = char_length(body, g_metadata.enc);
+TextMeta make_metadata(const std::string &body, TextEncoding enc) {
+  TextMeta m;
+  m.enc = enc;
+  m.length = body.length();
+  m.true_length = char_length(body);
+  return m;
 }
 
 bool read_file(const std::string &path, std::string &out, TextEncoding *enc) {
@@ -115,29 +94,18 @@ bool read_file(const std::string &path, std::string &out, TextEncoding *enc) {
   fclose(f);
 
   *enc = detect_enc(out);
-  if (*enc == ENC_ASCII) {
+  if (*enc == ENC_ASCII)
     return true;
-  }
 
-  const gchar *end;
   if (*enc == ENC_UTF16_BE_BOM || *enc == ENC_UTF16 ||
       *enc == ENC_UTF16_LE_BOM) {
     utf16_ensure_le(out, *enc);
-    for (int i = 0; i < 10; i++) {
-      printf("%04hx ", (out.c_str())[i]);
-    }
-    printf("\n");
-    utf16_to_utf8(out);
+    if (!utf16_to_utf8(out))
+      return false;
   }
-  int utf8_valid = g_utf8_validate(out.data(), out.size(), &end);
-  if (end - out.data() == 0) {
-    *enc = ENC_UTF16;
-    utf16_to_utf8(out);
-    utf8_valid = g_utf8_validate(out.data(), out.size(), &end);
-  }
-  if (!utf8_valid) {
+  const gchar *end;
+  if (!g_utf8_validate(out.data(), out.size(), &end))
     out.resize(end - out.data());
-  }
   return true;
 }
 
@@ -249,13 +217,16 @@ struct TextBackend : doc_detail::Backend {
     g_wrapped = {};
     std::thread([gen, path, cols = g_cols] {
       std::string body;
-      TextEncoding original_enc;
+      TextEncoding original_enc = ENC_UNKNOWN;
       bool ok = read_file(path, body, &original_enc);
-      populate_metadata(body, original_enc);
+      TextMeta meta = make_metadata(body, original_enc);
       auto wrapped = wrap(body, cols);
-      post_to_main([gen, ok, wrapped = std::move(wrapped)]() mutable {
+      post_to_main([gen, ok, meta, wrapped = std::move(wrapped)]() mutable {
         doc_detail::finish(gen, wrapped.line_starts.size(), &g_metadata, ok,
-                           [&] { g_wrapped = std::move(wrapped); });
+                           [&] {
+                             g_wrapped = std::move(wrapped);
+                             g_metadata = meta;
+                           });
       });
     }).detach();
   }
@@ -287,45 +258,49 @@ std::string_view text_window() {
   return std::string_view(text).substr(starts[top], end - starts[top]);
 }
 
-TextEncoding detect_enc(std::string body) {
-  uint8_t *body_c = (uint8_t *)body.c_str();
+TextEncoding detect_enc(const std::string &body) {
+  const auto *body_c = reinterpret_cast<const uint8_t *>(body.data());
+  const size_t len = body.length();
 
-  if (body.length() >= 3 && body_c[0] == 0xef && body_c[1] == 0xbb &&
-      body_c[2] == 0xbf) {
-    return TextEncoding::ENC_UTF8_BOM;
-  } else if (body.length() >= 2 && body_c[0] == 0xff && body_c[1] == 0xfe) {
-    return TextEncoding::ENC_UTF16_LE_BOM;
-  } else if (body.length() >= 2 && body_c[0] == 0xfe && body_c[1] == 0xff) {
-    return TextEncoding::ENC_UTF16_BE_BOM;
-  }
+  if (len >= 3 && body_c[0] == 0xef && body_c[1] == 0xbb && body_c[2] == 0xbf)
+    return ENC_UTF8_BOM;
+  if (len >= 2 && body_c[0] == 0xff && body_c[1] == 0xfe)
+    return ENC_UTF16_LE_BOM;
+  if (len >= 2 && body_c[0] == 0xfe && body_c[1] == 0xff)
+    return ENC_UTF16_BE_BOM;
 
-  int extra_bytes;
+  // NULs never appear in UTF-8 text. BOM-less UTF-16 is mostly-ASCII in
+  // practice, so its NULs pile up on one byte parity; binaries scatter them.
+  size_t nulls[2] = {0, 0};
+  for (size_t i = 0; i < len; i++)
+    nulls[i % 2] += body_c[i] == 0;
+  const size_t hi = std::max(nulls[0], nulls[1]),
+               lo = std::min(nulls[0], nulls[1]);
+  if (hi > 0)
+    return hi * 16 >= len && lo * 8 <= hi ? ENC_UTF16 : ENC_UNKNOWN;
+
   bool ascii = true;
-  for (int i = 0; i < body.length(); i++) {
-    if (body_c[i] <= 0x7f) {
+  for (size_t i = 0; i < len; i++) {
+    if (body_c[i] <= 0x7f)
       continue;
-    }
 
     ascii = false;
+    size_t extra_bytes;
     if ((body_c[i] & 0xe0) == 0xc0)
       extra_bytes = 1;
     else if ((body_c[i] & 0xf0) == 0xe0)
       extra_bytes = 2;
     else if ((body_c[i] & 0xf8) == 0xf0)
       extra_bytes = 3;
-    else {
-      return TextEncoding::ENC_UNKNOWN;
-    }
+    else
+      return ENC_UNKNOWN;
 
-    if (i + extra_bytes >= body.length()) {
+    if (i + extra_bytes >= len)
       break; // may be called on a clipped segment
-    }
 
-    for (int j = 1; j <= extra_bytes; j++) {
-      if ((body_c[i + j] & 0xC0) != 0x80) {
+    for (size_t j = 1; j <= extra_bytes; j++)
+      if ((body_c[i + j] & 0xc0) != 0x80)
         return ENC_UNKNOWN;
-      }
-    }
     i += extra_bytes;
   }
 

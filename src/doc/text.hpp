@@ -19,11 +19,11 @@ enum TextEncoding {
 
 struct TextMeta {
   DocKind kind = DocKind::DOC_TEXT;
-  TextEncoding enc;
-  unsigned long length;
-  unsigned long true_length;
+  TextEncoding enc = ENC_UNKNOWN;
+  unsigned long length = 0;
+  unsigned long true_length = 0;
 };
 
-TextEncoding detect_enc(std::string body);
+TextEncoding detect_enc(const std::string &body);
 
 } // namespace ui

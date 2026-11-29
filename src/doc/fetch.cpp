@@ -88,7 +88,7 @@ void doc_fetch(const std::string &path, const char *host, int port) {
   if (d.fetching)
     return;
   if (!host) {
-    LOG(PRI_ERR, "doc: no LOG_IP to fetch from\n");
+    LOG(PRI_ERR, "doc: no host to fetch from\n");
     d.fetch_failed = true;
     doc_detail::notify();
     return;
@@ -97,7 +97,7 @@ void doc_fetch(const std::string &path, const char *host, int port) {
   d.fetch_failed = false;
   doc_detail::notify();
 
-  std::thread([path, host = std::string(host), port = port,
+  std::thread([path, host = std::string(host), port,
                timeout = (int)get_attr_long("SHELL_TIMEOUT")] {
     bool ok = fetch_to(path, host.c_str(), port, timeout);
     post_to_main([path, ok] {

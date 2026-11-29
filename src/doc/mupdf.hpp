@@ -1,6 +1,7 @@
 #pragma once
 
 #include "doc/doc.hpp"
+#include <ctime>
 #include <string>
 namespace ui {
 
@@ -13,8 +14,9 @@ struct MupdfMeta {
   std::string keywords;
   std::string creator;
   std::string producer;
-  time_t created_at;
-  time_t modified_at;
+  // 0 if absent or unparseable.
+  time_t created_at = 0;
+  time_t modified_at = 0;
 };
 
 } // namespace ui

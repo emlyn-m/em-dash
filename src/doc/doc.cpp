@@ -2,7 +2,6 @@
 
 #include "doc/backend.hpp"
 #include "doc/image.hpp"
-#include "doc/mupdf.hpp"
 #include "doc/text.hpp"
 #include "log.hpp"
 
@@ -47,12 +46,11 @@ DocKind sniff(FILE *f) {
   if (memmem(buf, n, "<FictionBook", 12))
     return DOC_PAGED;
 
-  if (detect_format(buf, 512) != ImageFormat::FORMAT_UNKNOWN) {
+  if (detect_format(buf, n) != ImageFormat::FORMAT_UNKNOWN)
     return DOC_IMAGE;
-  }
 
-  buf[511] = 0;
-  if (n > 0 && detect_enc((char *)buf) != TextEncoding::ENC_UNKNOWN)
+  if (n > 0 &&
+      detect_enc(std::string((char *)buf, n)) != TextEncoding::ENC_UNKNOWN)
     return DOC_TEXT;
 
   return DOC_NONE;
@@ -75,7 +73,7 @@ void finish(unsigned gen, int page_count, void *metadata, bool ok,
   if (apply)
     apply();
 
-  g_doc.metadata = (void *)metadata;
+  g_doc.metadata = metadata;
   g_doc.page_count = page_count;
   g_doc.rendering = false;
   g_doc.failed = !ok;
@@ -106,14 +104,20 @@ bool doc_open(const std::string &path) {
   }
   DocKind kind = sniff(f);
   fclose(f);
+  if (g_doc.kind != DOC_NONE && g_doc.kind != kind)
+    backend_for(g_doc.kind)->close();
   if (kind == DOC_NONE) {
     LOG(PRI_WRN, "doc: no backend for %s\n", path.c_str());
-    g_doc.unsupported = true;
+    ++g_gen;
+    g_path.clear();
+    Doc reset;
+    reset.fetching = g_doc.fetching;
+    reset.fetch_failed = g_doc.fetch_failed;
+    reset.unsupported = true;
+    g_doc = reset;
     doc_detail::notify();
     return false;
   }
-  if (g_doc.kind != DOC_NONE && g_doc.kind != kind)
-    backend_for(g_doc.kind)->close();
 
   g_path = path;
   g_doc.kind = kind;

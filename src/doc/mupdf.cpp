@@ -8,8 +8,10 @@
 #include <mupdf/fitz.h>
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <condition_variable>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -39,9 +41,44 @@ std::condition_variable &g_cv = *new std::condition_variable;
 Request g_req;
 bool g_pending = false;
 
+// "D:YYYYMMDDHHmmSS+HH'mm'" - all but year optional
+time_t parse_pdf_date(const char *s) {
+  if (s[0] == 'D' && s[1] == ':')
+    s += 2;
+  auto digits = [&s](int n, int &out) {
+    for (int i = 0; i < n; i++)
+      if (!isdigit((unsigned char)s[i]))
+        return false;
+    out = 0;
+    for (int i = 0; i < n; i++)
+      out = out * 10 + (*s++ - '0');
+    return true;
+  };
+
+  struct tm t{};
+  int year, mon = 1;
+  t.tm_mday = 1;
+  if (!digits(4, year))
+    return 0;
+  digits(2, mon) && digits(2, t.tm_mday) && digits(2, t.tm_hour) &&
+      digits(2, t.tm_min) && digits(2, t.tm_sec);
+  t.tm_year = year - 1900;
+  t.tm_mon = mon - 1;
+
+  const int sign = *s == '+' ? 1 : *s == '-' ? -1 : 0;
+  int off_h = 0, off_m = 0;
+  if (sign && (s++, digits(2, off_h))) {
+    if (*s == '\'')
+      s++;
+    digits(2, off_m);
+  }
+  return timegm(&t) - sign * (off_h * 3600 + off_m * 60);
+}
+
 // fz_try is setjmp/longjmp: nothing with a destructor may begin its lifetime
 // inside one, and returning from inside fz_try corrupts mupdf's error stack.
-fz_document *open_doc(fz_context *ctx, const char *path, int *count) {
+fz_document *open_doc(fz_context *ctx, const char *path, int *count,
+                      MupdfMeta &meta) {
   char meta_buf_format[META_BUFSIZE] = {0};
   char meta_buf_title[META_BUFSIZE] = {0};
   char meta_buf_author[META_BUFSIZE] = {0};
@@ -82,32 +119,15 @@ fz_document *open_doc(fz_context *ctx, const char *path, int *count) {
     return nullptr;
   }
 
-  g_metadata.format.assign(meta_buf_format, META_BUFSIZE);
-  g_metadata.document_title.assign(meta_buf_title, META_BUFSIZE);
-  g_metadata.author.assign(meta_buf_author, META_BUFSIZE);
-  g_metadata.subject.assign(meta_buf_subject, META_BUFSIZE);
-  g_metadata.keywords.assign(meta_buf_keywords, META_BUFSIZE);
-  g_metadata.creator.assign(meta_buf_creator, META_BUFSIZE);
-  g_metadata.producer.assign(meta_buf_producer, META_BUFSIZE);
-
-  struct tm t_created, t_modified;
-  char created_8601[128] = {0}, *cursor_created_old = meta_buf_created_at;
-  char modified_8601[128] = {0}, *cursor_modified_old = meta_buf_modified_at;
-  int w_created = 0, w_modified = 0;
-
-  while (*(cursor_created_old++) != 0 && *(cursor_modified_old++) != 0) {
-    if (*cursor_created_old != 'D' && *cursor_created_old != ':' &&
-        *cursor_created_old != '\'')
-      created_8601[w_created++] = *cursor_created_old;
-    if (*cursor_modified_old != 'D' && *cursor_modified_old != ':' &&
-        *cursor_modified_old != '\'')
-      modified_8601[w_modified++] = *cursor_modified_old;
-  }
-
-  strptime(created_8601, "%Y%m%d%H%M%S%z", &t_created);
-  strptime(modified_8601, "%Y%m%d%H%M%S%z", &t_modified);
-  g_metadata.created_at = timegm(&t_created);
-  g_metadata.modified_at = timegm(&t_modified);
+  meta.format = meta_buf_format;
+  meta.document_title = meta_buf_title;
+  meta.author = meta_buf_author;
+  meta.subject = meta_buf_subject;
+  meta.keywords = meta_buf_keywords;
+  meta.creator = meta_buf_creator;
+  meta.producer = meta_buf_producer;
+  meta.created_at = parse_pdf_date(meta_buf_created_at);
+  meta.modified_at = parse_pdf_date(meta_buf_modified_at);
 
   return doc;
 }
@@ -173,6 +193,7 @@ void worker() {
   std::string open_path;
   int count = 0;
   std::map<int, Raster> cache;
+  MupdfMeta meta;
 
   for (;;) {
     Request req;
@@ -186,7 +207,8 @@ void worker() {
     if (req.reopen || req.path != open_path) {
       fz_drop_document(ctx, doc);
       count = 0;
-      doc = open_doc(ctx, req.path.c_str(), &count);
+      meta = {};
+      doc = open_doc(ctx, req.path.c_str(), &count, meta);
       open_path = req.path;
       cache.clear();
       LOG(PRI_INF, "mupdf: opened %s (%d pages)\n", req.path.c_str(), count);
@@ -200,14 +222,15 @@ void worker() {
     size_t published = 0;
     auto publish = [&] {
       published = strip.pages.size();
-      post_to_main([req, count, ok, strip] {
-        doc_detail::finish(req.gen, count, &g_metadata, ok,
-                           [&] { g_strip = strip; });
+      post_to_main([req, count, ok, strip, meta] {
+        doc_detail::finish(req.gen, count, &g_metadata, ok, [&] {
+          g_strip = strip;
+          g_metadata = meta;
+        });
       });
     };
 
-    for (int n = strip.first, below = 0; doc && n < count && below < g_h;
-         n++) {
+    for (int n = strip.first, below = 0; doc && n < count && below < g_h; n++) {
       Raster r;
       if (auto it = cache.find(n); it != cache.end())
         r = it->second;
@@ -245,22 +268,6 @@ struct MupdfBackend : doc_detail::Backend {
   void start(int w, int h) override {
     g_w = w;
     g_h = h;
-    g_metadata.document_title.reserve(META_BUFSIZE);
-    g_metadata.document_title.clear();
-    g_metadata.format.reserve(META_BUFSIZE);
-    g_metadata.format.clear();
-    g_metadata.document_title.reserve(META_BUFSIZE);
-    g_metadata.document_title.clear();
-    g_metadata.author.reserve(META_BUFSIZE);
-    g_metadata.author.clear();
-    g_metadata.subject.reserve(META_BUFSIZE);
-    g_metadata.subject.clear();
-    g_metadata.keywords.reserve(META_BUFSIZE);
-    g_metadata.keywords.clear();
-    g_metadata.creator.reserve(META_BUFSIZE);
-    g_metadata.creator.clear();
-    g_metadata.producer.reserve(META_BUFSIZE);
-    g_metadata.producer.clear();
     std::thread(worker).detach();
   }
 
@@ -287,8 +294,7 @@ struct MupdfBackend : doc_detail::Backend {
     int y = static_cast<int>(d.scroll * stride(page)) + dy;
     while (y < 0 && strip_page(page - 1))
       y += stride(--page);
-    while (y >= stride(page) && page + 1 < d.page_count &&
-           strip_page(page + 1))
+    while (y >= stride(page) && page + 1 < d.page_count && strip_page(page + 1))
       y -= stride(page++);
 
     // Unrendered pages before the end mean there's more below, so only clamp

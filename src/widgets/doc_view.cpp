@@ -59,8 +59,7 @@ gboolean draw_strip_view(GtkWidget *w, GdkEventExpose *, gpointer) {
   const int top = d.page - s.first;
   const int n = static_cast<int>(s.pages.size());
   int y = top >= 0 && top < n
-              ? -static_cast<int>(d.scroll *
-                                  (s.pages[top].h + Strip::GAP))
+              ? -static_cast<int>(d.scroll * (s.pages[top].h + Strip::GAP))
               : 0;
   for (int i = top; y < H && i >= 0 && i < n; i++) {
     const Raster &p = s.pages[i];

@@ -1,20 +1,17 @@
-#include "cairo.h"
 #include "config.hpp"
 #include "doc/doc.hpp"
 #include "doc/image.hpp"
 #include "doc/mupdf.hpp"
 #include "doc/text.hpp"
-#include "glib-object.h"
-#include "glibconfig.h"
-#include "pango/pango-font.h"
 #include "screens/nav.hpp"
 #include "screens/screens.hpp"
 #include "theme.hpp"
 #include "widgets/common.hpp"
 #include "widgets/widgets.hpp"
-#include <cmath>
-#include <cstring>
+#include <algorithm>
+#include <cstdio>
 #include <ctime>
+#include <string>
 
 namespace ui {
 
@@ -49,39 +46,21 @@ void draw_info_unsupported(GtkWidget *w, cairo_t *cr) {
             PANGO_WEIGHT_BOLD, 0.0, 0.5);
 }
 
-void draw_meta_entry(cairo_t *cr, const char *title, std::string element,
+void draw_meta_entry(cairo_t *cr, const char *title, const std::string &element,
                      int *y_off, int W, int chW) {
-  char elembuf[element.length() + 1];
-  memset(elembuf, 0, element.length() + 1);
-  int elembuf_size = element.find('\0');
-  if (elembuf_size < 0)
-    elembuf_size = element.length();
-
-  memcpy(elembuf, element.c_str(), element.length());
-  if (elembuf[0] == 0)
+  if (element.empty())
     return;
 
   draw_text(cr, 0, *y_off, W - META_INSET, 20, MUTED, title, 16,
             PANGO_WEIGHT_BOLD, 0.0, 0.5);
   *y_off += 20;
 
-  int line_length = ((W - 2 * META_INSET)) / (chW);
-  int lines = ceil(((float)elembuf_size) / ((float)line_length));
-  fflush(stdout);
-  for (int i = 0; i < lines; i++) {
-    char swp;
-    if ((i + 1) * line_length < elembuf_size) {
-      swp = elembuf[(i + 1) * line_length];
-      elembuf[(i + 1) * line_length] = 0;
-    }
-
+  const size_t line_length = std::max(1, (W - 2 * META_INSET) / chW);
+  for (size_t i = 0; i < element.size(); i += line_length) {
     draw_text(cr, META_INSET, *y_off, W - 2 * META_INSET, 19, BLACK,
-              elembuf + i * line_length, 16, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+              element.substr(i, line_length).c_str(), 16, PANGO_WEIGHT_NORMAL,
+              0.0, 0.5);
     *y_off += 19;
-
-    if ((i + 1) * line_length < elembuf_size) {
-      elembuf[(i + 1) * line_length] = swp;
-    }
   }
   *y_off += 10;
 }
@@ -118,12 +97,14 @@ void draw_info_document(GtkWidget *w, cairo_t *cr) {
   draw_meta_entry(cr, "keywords", meta->keywords, &y_off, W, chW);
   draw_meta_entry(cr, "creator", meta->creator, &y_off, W, chW);
   draw_meta_entry(cr, "producer", meta->producer, &y_off, W, chW);
-  struct tm *tm = gmtime(&meta->created_at);
-  strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tm);
-  draw_meta_entry(cr, "created", buf, &y_off, W, chW);
-  tm = gmtime(&meta->modified_at);
-  strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tm);
-  draw_meta_entry(cr, "modified", buf, &y_off, W, chW);
+  if (meta->created_at) {
+    strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", gmtime(&meta->created_at));
+    draw_meta_entry(cr, "created", buf, &y_off, W, chW);
+  }
+  if (meta->modified_at) {
+    strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", gmtime(&meta->modified_at));
+    draw_meta_entry(cr, "modified", buf, &y_off, W, chW);
+  }
 }
 
 void draw_info_text(GtkWidget *w, cairo_t *cr) {
@@ -280,9 +261,9 @@ gboolean draw_pull(GtkWidget *w, GdkEventExpose *, gpointer idx_gp) {
   } else {
     set_rgb(cr, BLACK);
     cairo_paint(cr);
-    draw_text(cr, 12, 0, W - 24, H, WHITE,
-              get_attr_str_indexed("VIEWER_ID", idx), 14, PANGO_WEIGHT_BOLD,
-              0.0, 0.5);
+    const char *id = get_attr_str_indexed("VIEWER_ID", idx);
+    draw_text(cr, 12, 0, W - 24, H, WHITE, id ? id : "OBJ ", 14,
+              PANGO_WEIGHT_BOLD, 0.0, 0.5);
     if (d.fetch_failed)
       draw_text(cr, 12, 0, W - 24, H, WHITE, ":(", 14, PANGO_WEIGHT_BOLD, 1.0,
                 0.5);
@@ -300,23 +281,13 @@ gboolean pull_press(GtkWidget *, GdkEventButton *, gpointer idx_gp) {
   return TRUE;
 }
 
-void on_shown(GtkWidget *, gpointer) {
-  if (doc_state().kind != DOC_NONE) {
-    return;
-  }
-  const char *path = get_attr_str("VIEWER_TMPDOC_PATH");
-  if (path) {
-    viewer_set_target(path);
-  }
-}
-
 } // namespace
 
 GtkWidget *build_viewer_screen() {
-  // clear viewer cache
-  char cache_clear[256] = {0};
-  snprintf(cache_clear, 256, "rm -rf %s", get_attr_str("VIEWER_TMPDOC_PATH"));
-  system(cache_clear);
+  if (const char *path = get_attr_str("VIEWER_TMPDOC_PATH")) {
+    std::remove(path);
+    std::remove((std::string(path) + ".part").c_str());
+  }
   GtkWidget *fixed = gtk_fixed_new();
   auto put = [fixed](GtkWidget *child, int x, int y) {
     gtk_fixed_put(GTK_FIXED(fixed), child, x, y);
@@ -364,10 +335,7 @@ GtkWidget *build_viewer_screen() {
     }
   });
 
-  g_signal_connect(fixed, "map", G_CALLBACK(on_shown), nullptr);
   return fixed;
 }
-
-void viewer_set_target(const char *path) { doc_open(path); }
 
 } // namespace ui

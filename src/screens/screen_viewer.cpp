@@ -145,7 +145,11 @@ void draw_info_text(GtkWidget *w, cairo_t *cr) {
 
   char buf[128] = {0};
   snprintf(buf, 128, "%d | %d", doc.page + 1, doc.page_count);
-  draw_meta_entry(cr, "page", buf, &y_off, W, chW);
+  draw_meta_entry(cr, "line", buf, &y_off, W, chW);
+  snprintf(buf, 128, "(%.1f%%)",
+           100 * ((float)doc.page + (float)doc.scroll) / (float)doc.page_count);
+  draw_text(cr, 0, y_off - 29, W, 19, MUTED, buf, 16, PANGO_WEIGHT_BOLD, 1.0,
+            0.5);
   const char *enc;
   switch (meta->enc) {
   case ui::TextEncoding::ENC_UNKNOWN:

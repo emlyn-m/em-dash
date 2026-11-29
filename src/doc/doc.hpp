@@ -57,6 +57,7 @@ const Doc &doc_state();
 // Per-backend output, main-thread only.
 const Strip &mupdf_strip();
 const Raster &image_raster();
-std::string_view text_page();
+// Visible lines; Doc::page is the top line.
+std::string_view text_window();
 
 } // namespace ui

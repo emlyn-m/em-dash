@@ -3,7 +3,7 @@
 #include "doc/doc.hpp"
 namespace ui {
 
-// Shared by the paginator and the view - they must agree or pages overflow.
+// Shared by the line-wrapper and the view
 constexpr int TEXT_PAD = 40;
 constexpr double TEXT_PX = 14;
 

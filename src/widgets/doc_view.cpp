@@ -76,7 +76,7 @@ gboolean draw_strip_view(GtkWidget *w, GdkEventExpose *, gpointer) {
 }
 
 gboolean draw_text_view(GtkWidget *w, GdkEventExpose *, gpointer) {
-  std::string_view body = text_page();
+  std::string_view body = text_window();
   const int W = w->allocation.width, H = w->allocation.height;
 
   cairo_t *cr = detail::begin_paint(w);
@@ -111,7 +111,7 @@ gboolean doc_view_press(GtkWidget *w, GdkEventButton *e, gpointer) {
   return TRUE;
 }
 
-gboolean strip_press(GtkWidget *w, GdkEventButton *e, gpointer) {
+gboolean scroll_press(GtkWidget *w, GdkEventButton *e, gpointer) {
   // Quick taps also emit GDK_2BUTTON_PRESS, which would double-step.
   if (e->type != GDK_BUTTON_PRESS)
     return TRUE;
@@ -134,14 +134,15 @@ GtkWidget *make_strip_view(int w, int h) {
   GtkWidget *a = detail::new_area(w, h);
   g_signal_connect(a, "expose-event", G_CALLBACK(draw_strip_view), nullptr);
   gtk_widget_add_events(a, GDK_BUTTON_PRESS_MASK);
-  g_signal_connect(a, "button-press-event", G_CALLBACK(strip_press), nullptr);
+  g_signal_connect(a, "button-press-event", G_CALLBACK(scroll_press), nullptr);
   return a;
 }
 
 GtkWidget *make_text_view(int w, int h) {
   GtkWidget *a = detail::new_area(w, h);
   g_signal_connect(a, "expose-event", G_CALLBACK(draw_text_view), nullptr);
-  detail::make_clickable(a, doc_view_press, nullptr);
+  gtk_widget_add_events(a, GDK_BUTTON_PRESS_MASK);
+  g_signal_connect(a, "button-press-event", G_CALLBACK(scroll_press), nullptr);
   return a;
 }
 

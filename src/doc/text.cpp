@@ -10,6 +10,7 @@
 #include <pango/pangocairo.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <thread>
@@ -22,8 +23,14 @@ namespace {
 constexpr size_t MAX_BYTES = 1 << 20;
 constexpr int TAB_STOP = 8;
 
-std::vector<std::string> g_pages;
+struct Wrapped {
+  std::string text;
+  std::vector<uint32_t> line_starts;
+};
+
+Wrapped g_wrapped;
 int g_cols = 1, g_rows = 1;
+double g_line_px = 1;
 TextMeta g_metadata;
 
 void utf16_ensure_le(std::string &data, TextEncoding enc) {
@@ -156,29 +163,56 @@ void measure_grid(int w, int h) {
 
   const double cell_w = one.width / 10.0;
   const double line_h = two.height - one.height;
+  g_line_px = std::max(1.0, line_h / PANGO_SCALE);
   g_cols = std::max(1, int((w - 2 * TEXT_PAD) * PANGO_SCALE / cell_w));
   g_rows = std::max(1, int((h - 2 * TEXT_PAD) * PANGO_SCALE / line_h));
 }
 
-// Breaks are baked in rather than left to pango's wrap, so a font metric
-// mismatch can only clip the right edge, never overflow a page.
-std::vector<std::string> paginate(const std::string &body, int cols, int rows) {
-  std::vector<std::string> pages(1);
-  int col = 0, row = 0;
+int cell_width(gunichar c) {
+  return g_unichar_iszerowidth(c) ? 0 : g_unichar_iswide(c) ? 2 : 1;
+}
+
+Wrapped wrap(const std::string &body, int cols) {
+  constexpr size_t NONE = std::string::npos;
+  Wrapped r;
+  std::string &out = r.text;
+  out.reserve(body.size());
+  r.line_starts.push_back(0);
+
+  int col = 0, brk_col = 0;
+  size_t brk = NONE;
+  bool brk_space = false;
+
   auto newline = [&] {
+    out += '\n';
+    r.line_starts.push_back(out.size());
     col = 0;
-    if (++row == rows) {
-      row = 0;
-      pages.emplace_back();
-    } else {
-      pages.back() += '\n';
-    }
+    brk = NONE;
   };
-  auto put = [&](const char *c, size_t len) {
-    if (col == cols)
-      newline();
-    pages.back().append(c, len);
-    col++;
+  auto put = [&](const char *c, size_t len, int w) {
+    const bool space = *c == ' ';
+    if (col > 0 && col + w > cols) {
+      if (space)
+        return newline();
+      if (brk != NONE) {
+        if (brk_space)
+          out[brk] = '\n';
+        else
+          out.insert(brk, 1, '\n');
+        r.line_starts.push_back(brk + 1);
+        col -= brk_col;
+        brk = NONE;
+      }
+      if (col > 0 && col + w > cols)
+        newline();
+    }
+    out.append(c, len);
+    col += w;
+    if (space || *c == '-' || w == 2) {
+      brk = space ? out.size() - 1 : out.size();
+      brk_space = space;
+      brk_col = col;
+    }
   };
 
   for (const char *p = body.data(), *end = p + body.size(); p < end;) {
@@ -186,15 +220,20 @@ std::vector<std::string> paginate(const std::string &body, int cols, int rows) {
     if (*p == '\n')
       newline();
     else if (*p == '\t')
-      for (int n = TAB_STOP - col % TAB_STOP; n > 0; n--)
-        put(" ", 1);
+      do
+        put(" ", 1, 1);
+      while (col % TAB_STOP);
     else if (*p != '\r')
-      put(p, next - p);
+      put(p, next - p, cell_width(g_utf8_get_char(p)));
     p = next;
   }
-  if (pages.size() > 1 && pages.back().empty())
-    pages.pop_back();
-  return pages;
+  if (r.line_starts.size() > 1 && r.line_starts.back() == out.size())
+    r.line_starts.pop_back();
+  return r;
+}
+
+int max_top() {
+  return std::max(0, int(g_wrapped.line_starts.size()) - g_rows);
 }
 
 struct TextBackend : doc_detail::Backend {
@@ -203,24 +242,30 @@ struct TextBackend : doc_detail::Backend {
   void request(unsigned gen, const std::string &path, int,
                bool reopen) override {
     if (!reopen) {
-      doc_detail::finish(gen, g_pages.size(), &g_metadata, true, nullptr);
+      doc_detail::finish(gen, g_wrapped.line_starts.size(), &g_metadata, true,
+                         nullptr);
       return;
     }
-    g_pages.clear();
-    std::thread([gen, path, cols = g_cols, rows = g_rows] {
+    g_wrapped = {};
+    std::thread([gen, path, cols = g_cols] {
       std::string body;
       TextEncoding original_enc;
       bool ok = read_file(path, body, &original_enc);
       populate_metadata(body, original_enc);
-      auto pages = paginate(body, cols, rows);
-      post_to_main([gen, ok, pages = std::move(pages)]() mutable {
-        doc_detail::finish(gen, pages.size(), &g_metadata, ok,
-                           [&] { g_pages = std::move(pages); });
+      auto wrapped = wrap(body, cols);
+      post_to_main([gen, ok, wrapped = std::move(wrapped)]() mutable {
+        doc_detail::finish(gen, wrapped.line_starts.size(), &g_metadata, ok,
+                           [&] { g_wrapped = std::move(wrapped); });
       });
     }).detach();
   }
 
-  void close() override { g_pages.clear(); }
+  void close() override { g_wrapped = {}; }
+
+  void scroll(Doc &d, int dy) override {
+    const int lines = static_cast<int>(std::lround(dy / g_line_px));
+    d.page = std::clamp(d.page + lines, 0, max_top());
+  }
 };
 
 } // namespace
@@ -232,10 +277,14 @@ Backend &text_backend() {
 }
 } // namespace doc_detail
 
-std::string_view text_page() {
-  const size_t page = doc_state().page;
-  return page < g_pages.size() ? std::string_view(g_pages[page])
-                               : std::string_view();
+std::string_view text_window() {
+  const auto &[text, starts] = g_wrapped;
+  const size_t top = doc_state().page;
+  if (top >= starts.size())
+    return {};
+  const size_t bottom = top + g_rows;
+  const size_t end = bottom < starts.size() ? starts[bottom] - 1 : text.size();
+  return std::string_view(text).substr(starts[top], end - starts[top]);
 }
 
 TextEncoding detect_enc(std::string body) {

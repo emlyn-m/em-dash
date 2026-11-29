@@ -29,7 +29,8 @@ struct Strip {
 struct Doc {
   DocKind kind = DOC_NONE;
   int page = 0;
-  // Fraction [0, 1) of `page`'s stride (height + GAP) scrolled above the viewport
+  // Fraction [0, 1) of `page`'s stride (height + GAP) scrolled above the
+  // viewport
   float scroll = 0;
   int page_count = 0;
   bool rendering = false;
@@ -48,7 +49,7 @@ bool doc_open(const std::string &path);
 void doc_goto(int page);
 void doc_scroll(int dy);
 
-void doc_fetch(const std::string &path);
+void doc_fetch(const std::string &path, const char *host, int port);
 
 // Main-thread only.
 const Doc &doc_state();

@@ -83,11 +83,10 @@ bool fetch_to(const std::string &path, const char *host, int port,
 
 } // namespace
 
-void doc_fetch(const std::string &path) {
+void doc_fetch(const std::string &path, const char *host, int port) {
   Doc &d = doc_detail::state();
   if (d.fetching)
     return;
-  const char *host = get_attr_str("LOG_IP");
   if (!host) {
     LOG(PRI_ERR, "doc: no LOG_IP to fetch from\n");
     d.fetch_failed = true;
@@ -98,8 +97,7 @@ void doc_fetch(const std::string &path) {
   d.fetch_failed = false;
   doc_detail::notify();
 
-  std::thread([path, host = std::string(host),
-               port = (int)get_attr_long("LOG_PORT"),
+  std::thread([path, host = std::string(host), port = port,
                timeout = (int)get_attr_long("SHELL_TIMEOUT")] {
     bool ok = fetch_to(path, host.c_str(), port, timeout);
     post_to_main([path, ok] {

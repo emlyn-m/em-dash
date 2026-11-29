@@ -4,6 +4,8 @@
 #include "doc/image.hpp"
 #include "doc/mupdf.hpp"
 #include "doc/text.hpp"
+#include "glib-object.h"
+#include "glibconfig.h"
 #include "pango/pango-font.h"
 #include "screens/nav.hpp"
 #include "screens/screens.hpp"
@@ -255,24 +257,28 @@ gboolean draw_info(GtkWidget *w, GdkEventExpose *, gpointer) {
   return TRUE;
 }
 
-gboolean draw_pull(GtkWidget *w, GdkEventExpose *, gpointer) {
+gboolean draw_pull(GtkWidget *w, GdkEventExpose *, gpointer idx_gp) {
   const Doc &d = doc_state();
+  long idx = GPOINTER_TO_INT(idx_gp);
   const int W = w->allocation.width, H = w->allocation.height;
   cairo_t *cr = detail::begin_paint(w);
 
   if (d.rendering) {
     paint_dots_at(cr, W, H, w->allocation.x, w->allocation.y);
-    draw_text(cr, 0, 0, W, H, BLACK, "rendering...", 14, PANGO_WEIGHT_BOLD, 1.0,
-              0.5);
+    if (idx == 0)
+      draw_text(cr, 0, 0, W, H, BLACK, "rendering...", 14, PANGO_WEIGHT_BOLD,
+                1.0, 0.5);
   } else if (d.fetching) {
     paint_dots_at(cr, W, H, w->allocation.x, w->allocation.y);
-    draw_text(cr, 0, 0, W, H, BLACK, "pulling...", 14, PANGO_WEIGHT_BOLD, 1.0,
-              0.5);
+    if (idx == 0)
+      draw_text(cr, 0, 0, W, H, BLACK, "pulling...", 14, PANGO_WEIGHT_BOLD, 1.0,
+                0.5);
   } else {
     set_rgb(cr, BLACK);
     cairo_paint(cr);
-    draw_text(cr, 12, 0, W - 24, H, WHITE, "pull", 14, PANGO_WEIGHT_BOLD, 0.0,
-              0.5);
+    draw_text(cr, 12, 0, W - 24, H, WHITE,
+              get_attr_str_indexed("VIEWER_ID", idx), 14, PANGO_WEIGHT_BOLD,
+              0.0, 0.5);
     if (d.fetch_failed)
       draw_text(cr, 12, 0, W - 24, H, WHITE, ":(", 14, PANGO_WEIGHT_BOLD, 1.0,
                 0.5);
@@ -282,9 +288,11 @@ gboolean draw_pull(GtkWidget *w, GdkEventExpose *, gpointer) {
   return TRUE;
 }
 
-gboolean pull_press(GtkWidget *, GdkEventButton *, gpointer) {
+gboolean pull_press(GtkWidget *, GdkEventButton *, gpointer idx_gp) {
+  int idx = GPOINTER_TO_INT(idx_gp);
   if (const char *path = get_attr_str("VIEWER_TMPDOC_PATH"))
-    doc_fetch(path);
+    doc_fetch(path, get_attr_str_indexed("VIEWER_IP", idx),
+              (int)get_attr_long_indexed("VIEWER_PORT", idx));
   return TRUE;
 }
 
@@ -315,10 +323,16 @@ GtkWidget *build_viewer_screen() {
                        GINT_TO_POINTER(SCREEN_MAIN)),
       30, 30);
 
-  GtkWidget *pull = detail::new_area(120, 40);
-  g_signal_connect(pull, "expose-event", G_CALLBACK(draw_pull), nullptr);
-  detail::make_clickable(pull, pull_press, nullptr);
-  put(pull, 190, 1010);
+  GtkWidget *pull_views[100] = {0};
+  int pv_idx = 0;
+  for (int i = 0; i < get_attr_long("VIEWER_NUM_TARGETS"); i++) {
+    GtkWidget *target = detail::new_area(120, 40);
+    g_signal_connect(target, "expose-event", G_CALLBACK(draw_pull),
+                     GINT_TO_POINTER(i));
+    detail::make_clickable(target, pull_press, GINT_TO_POINTER(i));
+    put(target, 190, 1010 - 50 * i);
+    pull_views[pv_idx++] = target;
+  }
 
   GtkWidget *info = detail::new_area(280, 600);
   g_signal_connect(info, "expose-event", G_CALLBACK(draw_info), nullptr);
@@ -336,12 +350,14 @@ GtkWidget *build_viewer_screen() {
     gtk_notebook_append_page(GTK_NOTEBOOK(g_viewers), v, nullptr);
   put(g_viewers, PAGE_X, PAGE_Y);
 
-  doc_start(PAGE_W, PAGE_H, [info, pull] {
+  doc_start(PAGE_W, PAGE_H, [info, pv_idx, pull_views] {
     if (doc_state().kind != DOC_NONE)
       gtk_notebook_set_current_page(GTK_NOTEBOOK(g_viewers), doc_state().kind);
     gtk_widget_queue_draw(g_viewers);
     gtk_widget_queue_draw(info);
-    gtk_widget_queue_draw(pull);
+    for (int i = 0; i < pv_idx; i++) {
+      gtk_widget_queue_draw(pull_views[i]);
+    }
   });
 
   g_signal_connect(fixed, "map", G_CALLBACK(on_shown), nullptr);

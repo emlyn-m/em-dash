@@ -20,7 +20,7 @@ enum TextEncoding {
 struct TextMeta {
   DocKind kind = DocKind::DOC_TEXT;
   TextEncoding enc = ENC_UNKNOWN;
-  unsigned long length = 0;
+  unsigned long size_bytes = 0;
   unsigned long true_length = 0;
 };
 

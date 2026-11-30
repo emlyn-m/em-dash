@@ -46,8 +46,10 @@ DocKind sniff(FILE *f) {
   if (memmem(buf, n, "<FictionBook", 12))
     return DOC_PAGED;
 
-  if (detect_format(buf, n) != ImageFormat::FORMAT_UNKNOWN)
+  if (ImageFormat fmt = detect_format(buf, n); fmt != FORMAT_UNKNOWN) {
+    g_doc.unsupported = !can_decode(fmt);
     return DOC_IMAGE;
+  }
 
   if (n > 0 &&
       detect_enc(std::string((char *)buf, n)) != TextEncoding::ENC_UNKNOWN)
@@ -102,7 +104,16 @@ bool doc_open(const std::string &path) {
     LOG(PRI_WRN, "doc: can't open %s\n", path.c_str());
     return false;
   }
+  g_path = path;
+  g_doc.page = 0;
+  g_doc.unsupported = false;
+  g_doc.failed = false;
+  g_doc.scroll = 0;
+  g_doc.page_count = 0;
+
   DocKind kind = sniff(f);
+  g_doc.kind = kind;
+
   fclose(f);
   if (g_doc.kind != DOC_NONE && g_doc.kind != kind)
     backend_for(g_doc.kind)->close();
@@ -119,13 +130,6 @@ bool doc_open(const std::string &path) {
     return false;
   }
 
-  g_path = path;
-  g_doc.kind = kind;
-  g_doc.page = 0;
-  g_doc.scroll = 0;
-  g_doc.page_count = 0;
-  g_doc.failed = false;
-  g_doc.unsupported = false;
   request(true);
   return true;
 }

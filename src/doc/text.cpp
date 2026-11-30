@@ -78,7 +78,7 @@ unsigned long char_length(const std::string &body) {
 TextMeta make_metadata(const std::string &body, TextEncoding enc) {
   TextMeta m;
   m.enc = enc;
-  m.length = body.length();
+  m.size_bytes = body.length();
   m.true_length = char_length(body);
   return m;
 }

@@ -11,7 +11,13 @@ constexpr double SCROLL_STEP = 1. / 3.;
 
 void paint_status(cairo_t *cr, int W, int H) {
   const Doc &d = doc_state();
-  if (d.failed) {
+  if (d.unsupported) {
+    set_rgb(cr, BLACK);
+    cairo_rectangle(cr, (W - 130) / 2.0, (H - 26) / 2.0, 130, 26);
+    cairo_fill(cr);
+    draw_text(cr, 0, 0, W, H, WHITE, "!ESUPPORT", 20, PANGO_WEIGHT_BOLD, 0.5,
+              0.5);
+  } else if (d.failed) {
     set_rgb(cr, BLACK);
     cairo_rectangle(cr, (W - 100) / 2.0, (H - 26) / 2.0, 100, 26);
     cairo_fill(cr);

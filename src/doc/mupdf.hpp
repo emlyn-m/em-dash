@@ -8,6 +8,7 @@ namespace ui {
 struct MupdfMeta {
   DocKind kind = DocKind::DOC_PAGED;
   std::string format;
+  long size_bytes;
   std::string document_title;
   std::string author;
   std::string subject;

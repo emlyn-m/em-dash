@@ -41,13 +41,23 @@ GtkWidget *make_backdrop() {
   return a;
 }
 
-void draw_info_unsupported(GtkWidget *w, cairo_t *cr) {
-  draw_text(cr, 0, 20, w->allocation.width, 40, BLACK, "!EUNSUPPORTED", 20,
-            PANGO_WEIGHT_BOLD, 0.0, 0.5);
+void snprintf_filesize(char *buf, int n, int size_bytes) {
+  snprintf(buf, 128, "%.2f %sB",
+           (size_bytes - 1) >= 1 << 30
+               ? ((float)size_bytes - 1) / ((float)(1 << 30))
+           : (size_bytes - 1) >= 1 << 20
+               ? ((float)size_bytes - 1) / ((float)(1 << 20))
+           : (size_bytes - 1) >= 1 << 10
+               ? ((float)size_bytes - 1) / ((float)(1 << 10))
+               : (float)size_bytes - 1,
+           (size_bytes - 1) >= (1 << 30)   ? "Gi"
+           : (size_bytes - 1) >= (1 << 20) ? "Mi"
+           : (size_bytes - 1) >= (1 << 10) ? "Ki"
+                                           : "");
 }
 
 void draw_meta_entry(cairo_t *cr, const char *title, const std::string &element,
-                     int *y_off, int W, int chW) {
+                     int *y_off, int W, int ch_w) {
   if (element.empty())
     return;
 
@@ -55,7 +65,7 @@ void draw_meta_entry(cairo_t *cr, const char *title, const std::string &element,
             PANGO_WEIGHT_BOLD, 0.0, 0.5);
   *y_off += 20;
 
-  const size_t line_length = std::max(1, (W - 2 * META_INSET) / chW);
+  const size_t line_length = std::max(1, (W - 2 * META_INSET) / ch_w);
   for (size_t i = 0; i < element.size(); i += line_length) {
     draw_text(cr, META_INSET, *y_off, W - 2 * META_INSET, 19, BLACK,
               element.substr(i, line_length).c_str(), 16, PANGO_WEIGHT_NORMAL,
@@ -80,30 +90,32 @@ void draw_info_document(GtkWidget *w, cairo_t *cr) {
   cairo_set_font_size(cr, 16);
   cairo_text_extents(cr, "a", &extents);
   cairo_restore(cr);
-  int chW = extents.x_advance;
+  int ch_w = extents.x_advance;
   int y_off = 0;
 
   char buf[128] = {0};
-  draw_meta_entry(cr, "format", meta->format, &y_off, W, chW);
-  draw_meta_entry(cr, "title", meta->document_title, &y_off, W, chW);
+  draw_meta_entry(cr, "format", meta->format, &y_off, W, ch_w);
+  snprintf_filesize(buf, 128, meta->size_bytes);
+  draw_meta_entry(cr, "size", buf, &y_off, W, ch_w);
+  draw_meta_entry(cr, "title", meta->document_title, &y_off, W, ch_w);
   snprintf(buf, 128, "%d | %d", doc.page + 1, doc.page_count);
-  draw_meta_entry(cr, "page", buf, &y_off, W, chW);
+  draw_meta_entry(cr, "page", buf, &y_off, W, ch_w);
   snprintf(buf, 128, "(%.1f%%)",
            100 * ((float)doc.page + (float)doc.scroll) / (float)doc.page_count);
   draw_text(cr, 0, y_off - 29, W, 19, MUTED, buf, 16, PANGO_WEIGHT_BOLD, 1.0,
             0.5);
-  draw_meta_entry(cr, "author", meta->author, &y_off, W, chW);
-  draw_meta_entry(cr, "subject", meta->subject, &y_off, W, chW);
-  draw_meta_entry(cr, "keywords", meta->keywords, &y_off, W, chW);
-  draw_meta_entry(cr, "creator", meta->creator, &y_off, W, chW);
-  draw_meta_entry(cr, "producer", meta->producer, &y_off, W, chW);
+  draw_meta_entry(cr, "author", meta->author, &y_off, W, ch_w);
+  draw_meta_entry(cr, "subject", meta->subject, &y_off, W, ch_w);
+  draw_meta_entry(cr, "keywords", meta->keywords, &y_off, W, ch_w);
+  draw_meta_entry(cr, "creator", meta->creator, &y_off, W, ch_w);
+  draw_meta_entry(cr, "producer", meta->producer, &y_off, W, ch_w);
   if (meta->created_at) {
     strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", gmtime(&meta->created_at));
-    draw_meta_entry(cr, "created", buf, &y_off, W, chW);
+    draw_meta_entry(cr, "created", buf, &y_off, W, ch_w);
   }
   if (meta->modified_at) {
     strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", gmtime(&meta->modified_at));
-    draw_meta_entry(cr, "modified", buf, &y_off, W, chW);
+    draw_meta_entry(cr, "modified", buf, &y_off, W, ch_w);
   }
 }
 
@@ -121,12 +133,12 @@ void draw_info_text(GtkWidget *w, cairo_t *cr) {
   cairo_set_font_size(cr, 16);
   cairo_text_extents(cr, "a", &extents);
   cairo_restore(cr);
-  int chW = extents.x_advance;
+  int ch_w = extents.x_advance;
   int y_off = 0;
 
   char buf[128] = {0};
   snprintf(buf, 128, "%d | %d", doc.page + 1, doc.page_count);
-  draw_meta_entry(cr, "line", buf, &y_off, W, chW);
+  draw_meta_entry(cr, "line", buf, &y_off, W, ch_w);
   snprintf(buf, 128, "(%.1f%%)",
            100 * ((float)doc.page + (float)doc.scroll) / (float)doc.page_count);
   draw_text(cr, 0, y_off - 29, W, 19, MUTED, buf, 16, PANGO_WEIGHT_BOLD, 1.0,
@@ -155,62 +167,42 @@ void draw_info_text(GtkWidget *w, cairo_t *cr) {
     enc = "UTF-16 (assumed)";
     break;
   }
-  draw_meta_entry(cr, "original encoding", enc, &y_off, W, chW);
+  draw_meta_entry(cr, "original encoding", enc, &y_off, W, ch_w);
 
   snprintf(buf, 128, "%ld chars", meta->true_length);
-  draw_meta_entry(cr, "length", buf, &y_off, W, chW);
-
-  snprintf(buf, 128, "%.2f %sB",
-           (meta->length - 1) >= 1 << 30
-               ? ((float)meta->length - 1) / ((float)(1 << 30))
-           : (meta->length - 1) >= 1 << 20
-               ? ((float)meta->length - 1) / ((float)(1 << 20))
-           : (meta->length - 1) >= 1 << 10
-               ? ((float)meta->length - 1) / ((float)(1 << 10))
-               : (float)meta->length - 1,
-           (meta->length - 1) >= (1 << 30)   ? "Gi"
-           : (meta->length - 1) >= (1 << 20) ? "Mi"
-           : (meta->length - 1) >= (1 << 10) ? "Ki"
-                                             : "");
-  draw_meta_entry(cr, "size", buf, &y_off, W, chW);
+  draw_meta_entry(cr, "length", buf, &y_off, W, ch_w);
+  snprintf_filesize(buf, 128, meta->size_bytes);
+  draw_meta_entry(cr, "size", buf, &y_off, W, ch_w);
 }
 
 void draw_info_image(GtkWidget *w, cairo_t *cr) {
+  int W = w->allocation.width;
   Doc doc = doc_state();
   ImageMeta *meta = (ImageMeta *)doc.metadata;
-  draw_text(cr, 0, 20, w->allocation.width, 40, BLACK, "[todo: infoimg]", 20,
-            PANGO_WEIGHT_BOLD, 0.0, 0.5);
   if (meta == nullptr || meta->kind != DocKind::DOC_IMAGE)
     return;
 
+  cairo_text_extents_t extents;
+  cairo_save(cr);
+  cairo_select_font_face(cr, FONT_FAMILY, CAIRO_FONT_SLANT_NORMAL,
+                         CAIRO_FONT_WEIGHT_NORMAL);
+  cairo_set_font_size(cr, 16);
+  cairo_text_extents(cr, "a", &extents);
+  cairo_restore(cr);
+  int ch_w = extents.x_advance;
+  int y_off = 0;
   char buf[128] = {0};
-  const char *format;
-  switch (meta->format) {
-  case FORMAT_PNG:
-    format = "PNG";
-    break;
-  case FORMAT_JPEG:
-    format = "JPEG";
-    break;
-  case FORMAT_AVIF:
-    format = "AVIF";
-    break;
-  case FORMAT_WEBP:
-    format = "WEBP";
-    break;
-  case FORMAT_JXL_NAKED:
-    format = "JPEG XL (unboxed)";
-    break;
-  case FORMAT_JXL:
-    format = "JPEG XL (ISOBMFF)";
-    break;
-  case FORMAT_UNKNOWN:
-    format = "unknown";
-    break;
-  }
-  snprintf(buf, 128, "file format: %s\n", format);
-  draw_text(cr, META_INSET, 70, w->allocation.width - 2 * META_INSET, 30, BLACK,
-            buf, 15, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+  draw_meta_entry(cr, "format", format_name(meta->format), &y_off, W, ch_w);
+
+  snprintf_filesize(buf, 128, meta->size_bytes);
+  draw_meta_entry(cr, "size", buf, &y_off, W, ch_w);
+
+  if (doc.unsupported)
+    return;
+
+  // todo: render the rest of the meta
+  snprintf(buf, 128, "%dx%d px", meta->w_px, meta->h_px);
+  draw_meta_entry(cr, "dimensions", buf, &y_off, W, ch_w);
 }
 
 gboolean draw_info(GtkWidget *w, GdkEventExpose *, gpointer) {
@@ -231,9 +223,6 @@ gboolean draw_info(GtkWidget *w, GdkEventExpose *, gpointer) {
     draw_info_image(w, cr);
     break;
   case DOC_NONE:
-    if (d.unsupported)
-      draw_info_unsupported(w, cr);
-    break;
   case N_DOC_KINDS:
     break;
   }

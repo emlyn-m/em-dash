@@ -1,13 +1,23 @@
 #pragma once
 
 #include "doc/doc.hpp"
-#include <string>
+
+#include <cstddef>
+#include <ctime>
 
 namespace ui {
 
 enum ImageFormat {
   FORMAT_PNG,
   FORMAT_JPEG,
+  FORMAT_GIF,
+  FORMAT_BMP,
+  FORMAT_TIFF,
+  FORMAT_PNM,
+
+  FORMAT_PSD,
+  FORMAT_JPX,
+  FORMAT_JBIG2,
   FORMAT_AVIF,
   FORMAT_WEBP,
   FORMAT_JXL_NAKED,
@@ -18,20 +28,14 @@ enum ImageFormat {
 struct ImageMeta {
   DocKind kind = DocKind::DOC_IMAGE;
   ImageFormat format;
-  long present_mask;
-  long field_count = 9;
 
+  long size_bytes;
   int w_px;
   int h_px;
-  time_t created_at;
-  long size_bytes;
-  float res_x;
-  float res_y;
-  std::string res_units;
-  std::string camera_model_name;
-  std::string colorspace;
 };
 
-ImageFormat detect_format(unsigned char *buf, ssize_t size);
+ImageFormat detect_format(const unsigned char *buf, size_t size);
+bool can_decode(ImageFormat format);
+const char *format_name(ImageFormat format);
 
 } // namespace ui

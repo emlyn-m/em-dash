@@ -6,6 +6,7 @@
 
 #include <ctime>
 #include <mupdf/fitz.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <cctype>
@@ -118,6 +119,10 @@ fz_document *open_doc(fz_context *ctx, const char *path, int *count,
     fz_drop_document(ctx, doc);
     return nullptr;
   }
+
+  struct stat st;
+  if (stat(path, &st) == 0)
+    meta.size_bytes = (long)st.st_size;
 
   meta.format = meta_buf_format;
   meta.document_title = meta_buf_title;

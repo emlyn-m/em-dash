@@ -9,6 +9,7 @@ assets/**/priv-*
 .cache/
 __pycache__/
 .claude/**/*
+apis/taildrop/
 
 # deps
 node_modules/

@@ -26,9 +26,10 @@ class Listener(slixmpp.ClientXMPP):
         super().__init__(jid, password)
         self.messages: set[Message] = set()
 
-        self["feature_mechanisms"].unencrypted_plain = True
-        self["feature_mechanisms"].unencrypted_digest = True
-        self["feature_mechanisms"].unencrypted_scram = True
+        # i pinky promise these are real!
+        self["feature_mechanisms"].unencrypted_plain = True  # pyright: ignore[reportAttributeAccessIssue]
+        self["feature_mechanisms"].unencrypted_digest = True  # pyright: ignore[reportAttributeAccessIssue]
+        self["feature_mechanisms"].unencrypted_scram = True  # pyright: ignore[reportAttributeAccessIssue]
         for plugin in ("xep_0030", "xep_0059", "xep_0199", "xep_0297", "xep_0313"):
             self.register_plugin(plugin)
 
@@ -41,7 +42,8 @@ class Listener(slixmpp.ClientXMPP):
 
         try:
             n = 0
-            async for result in self["xep_0313"].iterate(
+            # todo: check if the docs even mention this? it is real!!
+            async for result in self["xep_0313"].iterate(  # pyright: ignore[reportAttributeAccessIssue]
                 reverse=True, total=ARCHIVE_FETCH_LIMIT
             ):
                 self.ingest(result["mam_result"]["forwarded"]["stanza"]["body"])

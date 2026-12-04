@@ -3,6 +3,7 @@
 #include "doc/doc.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <ctime>
 
 namespace ui {
@@ -25,6 +26,21 @@ enum ImageFormat {
   FORMAT_UNKNOWN
 };
 
+enum MetaField : uint16_t {
+  META_HAS_DOCNAME = 0x1,
+  META_HAS_CAMMAKE = 0x2,
+  META_HAS_CAMMODEL = 0x4,
+  META_HAS_LENSMAKE = 0x8,
+  META_HAS_LENSMODEL = 0x10,
+  META_HAS_FOCALLENGTH = 0x20,
+  META_HAS_CREATED = 0x40,
+  META_HAS_CREATED_TZ = 0x80,
+  META_HAS_MODIFIED = 0x100,
+  META_HAS_MODIFIED_TZ = 0x200,
+  META_HAS_LAT = 0x400,
+  META_HAS_LON = 0x800,
+};
+
 struct ImageMeta {
   DocKind kind = DocKind::DOC_IMAGE;
   ImageFormat format;
@@ -32,6 +48,22 @@ struct ImageMeta {
   long size_bytes;
   int w_px;
   int h_px;
+
+  std::vector<std::pair<std::string, std::string>> comments; // tEXt, iTXt, etc.
+
+  uint16_t fieldmask = 0;
+  std::string document_name;  // 0x010d
+  std::string camera_make;    // 0x010f
+  std::string camera_model;   // 0x0110
+  std::string lens_make;      // 0xa433
+  std::string lens_model;     // 0xa434
+  uint16_t focal_length_35mm; // 0xa405
+  time_t created_at;          // 0x9003, fallback 0x9004
+  time_t created_at_tz;       // 0x9003::0x9011, 0x9004::0x9012
+  time_t modified_at;         // 0x0132
+  time_t modified_at_tz;      // 0x9010
+  double lat;                 // 0x0002, 0x0001 sign
+  double lon;                 // 0x0004, 0x0003 sign
 };
 
 ImageFormat detect_format(const unsigned char *buf, size_t size);

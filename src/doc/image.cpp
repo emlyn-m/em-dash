@@ -5,14 +5,18 @@
 #include "log.hpp"
 
 #include <cairo.h>
+#include <cstdlib>
 #include <mupdf/fitz.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
+#include <set>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -73,6 +77,379 @@ std::pair<int, int> fit(int sw, int sh, int max_w, int max_h) {
   return {std::max(1, (int)(sw * s)), std::max(1, (int)(sh * s))};
 }
 
+uint16_t read_u16(const uint8_t *buf, int is_le) {
+  return is_le ? (((uint16_t)buf[1] << 8 | (uint16_t)buf[0]))
+               : (((uint16_t)buf[0] << 8 | (uint16_t)buf[1]));
+}
+std::vector<uint32_t> read_u32(const uint8_t *buf, int count, int is_le) {
+  std::vector<uint32_t> out;
+  for (int i = 0; i < 4 * count; i += 4) {
+    out.push_back(
+        is_le ? (((uint32_t)buf[i + 3] << 24 | (uint32_t)buf[i + 2] << 16 |
+                  (uint32_t)buf[i + 1] << 8 | (uint32_t)buf[i]))
+              : (((uint32_t)buf[i] << 24 | (uint32_t)buf[i + 1] << 16 |
+                  (uint32_t)buf[i + 2] << 8 | (uint32_t)buf[i + 3])));
+  }
+  return out;
+}
+uint32_t read_u32(const uint8_t *buf, int is_le) {
+  return is_le ? (((uint32_t)buf[3] << 24 | (uint32_t)buf[2] << 16 |
+                   (uint32_t)buf[1] << 8 | (uint32_t)buf[0]))
+               : (((uint32_t)buf[0] << 24 | (uint32_t)buf[1] << 16 |
+                   (uint32_t)buf[2] << 8 | (uint32_t)buf[3]));
+}
+std::vector<double> read_tiff_rat(const uint8_t *buf, int count, int is_le) {
+  std::vector<double> out;
+  uint32_t a, b;
+  for (int i = 0; i < 8 * count; i += 8) {
+    a = read_u32(buf + i, is_le);
+    b = read_u32(buf + i + 4, is_le);
+    out.push_back((double)a / (double)b);
+  }
+  return out;
+}
+std::vector<float> read_tiff_float(const uint8_t *buf, int count, int is_le) {
+  std::vector<float> out;
+  std::vector<uint32_t> raw = read_u32(buf, count, is_le);
+  for (int i = 0; i < count; i++) {
+    out.push_back(0);
+    memcpy(&out.back(), &raw[i], 4);
+  }
+  return out;
+}
+std::vector<double> read_tiff_double(const uint8_t *buf, int count, int is_le) {
+  std::vector<double> out;
+  uint64_t tmp;
+  for (int i = 0; i < 8 * count; i += 8) {
+    memcpy(&tmp, &buf[i], 8);
+    if (!is_le)
+      tmp = __builtin_bswap64(tmp);
+    out.push_back(0);
+    memcpy(&out.back(), &tmp, 8);
+  }
+  return out;
+}
+
+enum IfdKind { IfdTiff, IfdExif, IfdGps };
+struct TiffTag {
+  uint16_t id;
+  IfdKind tiff_namespace;
+  uint32_t unit_size;
+  uint8_t dtype;
+  uint32_t count;
+  std::vector<uint8_t> data; // big-endian
+};
+
+std::vector<TiffTag> extract_tiff_tags(uint8_t *buf, uint32_t offset,
+                                       size_t size, IfdKind ifd_kind, int is_le,
+                                       std::set<uint32_t> &visited) {
+  std::vector<TiffTag> tags;
+
+  // the cap also bounds recursion depth - a long chain of distinct IFDs would
+  // otherwise still blow the worker's stack
+  if (visited.size() >= 32 || !visited.insert(offset).second)
+    return tags;
+
+  if ((uint64_t)offset + 2 > size)
+    return tags;
+  uint16_t n_tags = read_u16(buf + offset, is_le);
+  uint64_t ifd_end = (uint64_t)offset + 2 + (uint64_t)n_tags * 12;
+  if (ifd_end > size) {
+    LOG(PRI_ERR, "ifd at %u overruns exif buffer\n", offset);
+    return tags;
+  }
+
+  for (int i = 0; i < n_tags; i++) {
+    uint8_t *tagbuf = buf + offset + 2 + i * 12;
+
+    uint16_t tag_id = read_u16(tagbuf, is_le);
+    uint16_t data_type = read_u16(tagbuf + 2, is_le);
+    uint32_t data_count = read_u32(tagbuf + 4, is_le);
+    uint32_t data_offset = read_u32(tagbuf + 8, is_le);
+
+    int unit_size;
+    switch (data_type) {
+    case 1:
+    case 2:
+    case 6:
+    case 7:
+      unit_size = 1;
+      break;
+    case 3:
+    case 8:
+      unit_size = 2;
+      break;
+    case 4:
+    case 9:
+    case 11:
+    case 13:
+      unit_size = 4;
+      break;
+    case 5:
+    case 10:
+    case 12:
+      unit_size = 8;
+      break;
+    default:
+      LOG(PRI_ERR, "unknown ifd tag type encountered - %d\n", data_type);
+      continue;
+    }
+
+    uint64_t data_size = (uint64_t)unit_size * data_count;
+    uint8_t *true_data;
+    if (data_size <= 4)
+      true_data = tagbuf + 8;
+    else if ((uint64_t)data_offset + data_size <= size)
+      true_data = buf + data_offset;
+    else {
+      LOG(PRI_ERR, "tag %04x data overruns exif buffer\n", tag_id);
+      continue;
+    }
+
+    std::vector<uint8_t> tag_data(true_data, true_data + data_size);
+    if (unit_size > 1 && is_le) {
+      for (size_t j = 0; j + unit_size <= tag_data.size(); j += unit_size) {
+        if (data_type == 5 || data_type == 10) {
+          std::reverse(tag_data.begin() + j,
+                       tag_data.begin() + j + unit_size / 2);
+          std::reverse(tag_data.begin() + j + unit_size / 2,
+                       tag_data.begin() + j + unit_size);
+        } else
+          std::reverse(tag_data.begin() + j, tag_data.begin() + j + unit_size);
+      }
+    }
+
+    auto follow = [&](IfdKind kind) {
+      if ((data_type != 4 && data_type != 13) || tag_data.size() < 4)
+        return;
+      std::vector<TiffTag> sub_tags = extract_tiff_tags(
+          buf, read_u32(tag_data.data(), 0), size, kind, is_le, visited);
+      tags.insert(tags.end(), sub_tags.begin(), sub_tags.end());
+    };
+    if (tag_id == 0x014a)
+      follow(ifd_kind);
+    if (tag_id == 0x8769)
+      follow(IfdKind::IfdExif);
+    if (tag_id == 0x8825)
+      follow(IfdKind::IfdGps);
+
+    tags.push_back({tag_id, ifd_kind, (uint32_t)unit_size, (uint8_t)data_type,
+                    data_count, tag_data});
+  }
+
+  if (ifd_end + 4 > size)
+    return tags;
+  uint32_t next_ifd = read_u32(buf + ifd_end, is_le);
+  if (next_ifd != 0) {
+    std::vector<TiffTag> next_tags = extract_tiff_tags(
+        buf, next_ifd, size, IfdKind::IfdTiff, is_le, visited);
+    tags.insert(tags.end(), next_tags.begin(), next_tags.end());
+  }
+
+  return tags;
+}
+
+std::string tag_str(const TiffTag &tag) {
+  return std::string(tag.data.begin(),
+                     std::find(tag.data.begin(), tag.data.end(), 0));
+}
+
+std::optional<time_t> parse_exif_time(const TiffTag *tag) {
+  if (!tag)
+    return std::nullopt;
+  std::string s = tag_str(*tag);
+  struct tm t = {};
+  if (!strptime(s.c_str(), "%Y:%m:%d %H:%M:%S", &t))
+    return std::nullopt;
+  return timegm(&t);
+}
+
+std::optional<long> parse_exif_tz(const TiffTag *tag) {
+  if (!tag)
+    return std::nullopt;
+  std::string s = tag_str(*tag);
+  char sgn;
+  int hours, mins;
+  if (sscanf(s.c_str(), "%c%d:%d", &sgn, &hours, &mins) != 3 ||
+      (sgn != '+' && sgn != '-'))
+    return std::nullopt;
+  return (sgn == '-' ? -1L : 1L) * (hours * 3600L + mins * 60L);
+}
+
+std::optional<double> parse_gps_coord(const TiffTag *coord, const TiffTag *ref,
+                                      char pos, char neg) {
+  if (!coord || !ref || coord->data.size() < 24 || ref->data.empty())
+    return std::nullopt;
+  int sgn = (ref->data[0] == pos) - (ref->data[0] == neg);
+  if (sgn == 0)
+    return std::nullopt;
+  std::vector<double> dms = read_tiff_rat(coord->data.data(), 3, 0);
+  if (!std::all_of(dms.begin(), dms.end(),
+                   [](double v) { return std::isfinite(v); }))
+    return std::nullopt;
+  return sgn * (dms[0] + dms[1] / 60.0 + dms[2] / 3600.0);
+}
+
+void populate_meta_tiff(ImageMeta &meta, std::vector<TiffTag> tags) {
+  auto tag_for = [&tags](IfdKind kind, uint32_t id) {
+    for (int i = 0; i < tags.size(); i++) {
+      if (tags[i].tiff_namespace == kind && tags[i].id == id)
+        return &(tags[i]);
+    }
+    return (TiffTag *)nullptr;
+  };
+
+  TiffTag *tmp;
+  if ((tmp = tag_for(IfdExif, 0x010d))) {
+    meta.fieldmask |= META_HAS_DOCNAME;
+    meta.document_name = tag_str(*tmp);
+  }
+  if ((tmp = tag_for(IfdExif, 0x010f))) {
+    meta.fieldmask |= META_HAS_CAMMAKE;
+    meta.camera_make = tag_str(*tmp);
+  }
+  if ((tmp = tag_for(IfdExif, 0x0110))) {
+    meta.fieldmask |= META_HAS_CAMMODEL;
+    meta.camera_model = tag_str(*tmp);
+  }
+  if ((tmp = tag_for(IfdExif, 0xa433))) {
+    meta.fieldmask |= META_HAS_LENSMAKE;
+    meta.lens_make = tag_str(*tmp);
+  }
+  if ((tmp = tag_for(IfdExif, 0xa434))) {
+    meta.fieldmask |= META_HAS_LENSMODEL;
+    meta.lens_model = tag_str(*tmp);
+  }
+  if ((tmp = tag_for(IfdExif, 0xa405)) && tmp->data.size() >= 2) {
+    meta.fieldmask |= META_HAS_FOCALLENGTH;
+    meta.focal_length_35mm = read_u16(tmp->data.data(), 0);
+  }
+  for (uint16_t id : {0x9003, 0x9004}) {
+    std::optional<time_t> t = parse_exif_time(tag_for(IfdExif, id));
+    if (!t)
+      continue;
+    std::optional<long> tz =
+        parse_exif_tz(tag_for(IfdExif, 0x9011 + (id - 0x9003)));
+    meta.fieldmask |= META_HAS_CREATED | (tz ? META_HAS_CREATED_TZ : 0);
+    meta.created_at_tz = tz.value_or(0);
+    meta.created_at = *t - meta.created_at_tz;
+    break;
+  }
+  if (std::optional<time_t> t = parse_exif_time(tag_for(IfdExif, 0x0132))) {
+    std::optional<long> tz = parse_exif_tz(tag_for(IfdExif, 0x9010));
+    meta.fieldmask |= META_HAS_MODIFIED | (tz ? META_HAS_MODIFIED_TZ : 0);
+    meta.modified_at_tz = tz.value_or(0);
+    meta.modified_at = *t - meta.modified_at_tz;
+  }
+  if (std::optional<double> lat = parse_gps_coord(
+          tag_for(IfdGps, 0x0002), tag_for(IfdGps, 0x0001), 'N', 'S')) {
+    meta.lat = *lat;
+    meta.fieldmask |= META_HAS_LAT;
+  }
+  if (std::optional<double> lon = parse_gps_coord(
+          tag_for(IfdGps, 0x0004), tag_for(IfdGps, 0x0003), 'E', 'W')) {
+    meta.lon = *lon;
+    meta.fieldmask |= META_HAS_LON;
+  }
+}
+
+std::string latin1_utf8(std::string txt) {
+  std::string out;
+  for (uint8_t c : txt) {
+    if (c < 0x80)
+      out.push_back(c);
+    else {
+      out.push_back(0xc0 | c >> 6);
+      out.push_back(0x80 | (c & 0x3f));
+    }
+  }
+  return out;
+}
+
+void pull_meta_png(ImageMeta &meta, uint8_t *buf, size_t size) {
+  if (size <= 24 || memcmp((const uint8_t *)buf,
+                           (const uint8_t *)"\x89PNG\x0D\x0A\x1A\x0A", 8))
+    return;
+
+  uint8_t *buf_ptr = buf + 8;
+  uint8_t *exif_ptr = NULL;
+  while ((buf_ptr - buf + 12 < size) && memcmp(buf_ptr + 4, "IEND", 4)) {
+    uint32_t chunk_size = read_u32(buf_ptr, 0);
+    if (chunk_size > (size - (buf_ptr - buf) - 12))
+      break;
+
+    uint8_t *chunk_id = buf_ptr + 4;
+
+    if (!memcmp(chunk_id, "eXIf", 4)) {
+      do {
+        exif_ptr = buf_ptr + 4;
+        uint32_t exif_size = read_u32(exif_ptr - 4, 0);
+
+        if ((size_t)((exif_ptr + 4 - buf) + exif_size) > size) {
+          LOG(PRI_ERR,
+              "Exif buffer would overflow image (exif size %u, remaining "
+              "%zu)\n",
+              exif_size, (size_t)(size - (exif_ptr + 4 - buf)));
+          break;
+        }
+        if (exif_size < 8)
+          break;
+        int is_le = 0;
+        if (exif_ptr[4] == 0x49)
+          is_le = 1;
+        if ((is_le && memcmp(exif_ptr + 4, "\x49\x49\x2a\x00", 4)) ||
+            (!is_le && memcmp(exif_ptr + 4, "\x4d\x4d\x00\x2a", 4))) {
+          LOG(PRI_ERR,
+              "Invalid byte order encountered while parsing exif/tiff\n");
+          break;
+        }
+
+        uint32_t ifd0 = read_u32(exif_ptr + 8, is_le);
+        std::set<uint32_t> visited;
+        std::vector tags = extract_tiff_tags(exif_ptr + 4, ifd0, exif_size,
+                                             IfdExif, is_le, visited);
+
+        populate_meta_tiff(meta, tags);
+      } while (0);
+    }
+
+    if (!memcmp(chunk_id, "tEXt", 4) || !memcmp(chunk_id, "iTXt", 4)) {
+      uint needs_latin1_decode = !memcmp(chunk_id, "tEXt", 4);
+      uint8_t *sep_off = (uint8_t *)memchr(buf_ptr + 8, 0, chunk_size);
+      if (sep_off == nullptr)
+        sep_off = buf_ptr + 8 + chunk_size; // <msg>:"" fallback
+
+      const char *data = (const char *)buf_ptr + 8;
+      const char *end = data + chunk_size;
+      const char *sep = (const char *)memchr(data, 0, chunk_size);
+      if (sep != data) {
+        std::string key(data, sep ? sep : end);
+        std::string val(sep ? sep + 1 : end, end);
+        if (needs_latin1_decode) {
+          key = latin1_utf8(key);
+          val = latin1_utf8(val);
+        }
+        meta.comments.push_back(std::pair(key, val));
+      }
+    }
+
+    if (!memcmp(chunk_id, "zTXt", 4)) {
+      // todo: decompress
+      const char *data = (const char *)buf_ptr + 8;
+      const char *sep = (const char *)memchr(data, 0, chunk_size);
+      char val[256] = {0};
+      if (sep != data && (sep - data != chunk_size)) {
+        std::string key(data, sep);
+        snprintf(val, 256, "<%u byte compressed block (method %u)>", chunk_size,
+                 sep[1]);
+        meta.comments.push_back(std::pair(key, val));
+      }
+    }
+
+    buf_ptr += 12 + chunk_size;
+  }
+}
+
 // fz_try is setjmp/longjmp - see mupdf.cpp. Everything with a destructor
 // lives outside it.
 bool decode_mupdf(const std::vector<unsigned char> &data, int max_w, int max_h,
@@ -128,8 +505,8 @@ bool decode_mupdf(const std::vector<unsigned char> &data, int max_w, int max_h,
         }
       }
       cairo_surface_mark_dirty(out.surf.get());
-      // mupdf's numbering, not EXIF's: 1-4 ccw quarter turns, 5-8 the same
-      // after a horizontal flip.
+      // mupdf's numbering, not EXIF's: 1-4 ccw quarter turns, 5-8 the
+      // same after a horizontal flip.
       out.orient = Orient(w, h);
       if (orientation >= 1 && orientation <= 8) {
         if (orientation >= 5)
@@ -178,6 +555,31 @@ bool decode(const std::string &path, int max_w, int max_h, Raster &out,
     return false;
   meta.w_px = d.src_w;
   meta.h_px = d.src_h;
+
+  switch (meta.format) {
+  case FORMAT_PNG:
+    pull_meta_png(meta, data.data(), data.size());
+    break;
+
+  case FORMAT_JPEG:
+  case FORMAT_GIF:
+  case FORMAT_BMP:
+  case FORMAT_TIFF:
+  case FORMAT_PNM:
+    // todo: implement
+    break;
+
+  case FORMAT_PSD:
+  case FORMAT_JPX:
+  case FORMAT_JBIG2:
+  case FORMAT_AVIF:
+  case FORMAT_WEBP:
+  case FORMAT_JXL_NAKED:
+  case FORMAT_JXL:
+  case FORMAT_UNKNOWN:
+    // unsupported formats
+    break;
+  }
 
   const double s =
       std::min((double)max_w / d.orient.w, (double)max_h / d.orient.h);
@@ -231,10 +633,6 @@ struct ImageBackend : doc_detail::Backend {
   void close() override { g_raster = Raster{}; }
 };
 
-uint32_t be32(const unsigned char *p) {
-  return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
-}
-
 } // namespace
 
 namespace doc_detail {
@@ -273,7 +671,7 @@ ImageFormat detect_format(const unsigned char *buf, size_t n) {
     return FORMAT_JPX;
 
   if (at(4, "ftyp", 4)) {
-    const size_t end = std::min<size_t>(be32(buf), n);
+    const size_t end = std::min<size_t>(read_u32(buf, 0), n);
     for (size_t off = 8; off + 4 <= end; off += off == 8 ? 8 : 4)
       if (at(off, "avif", 4) || at(off, "avis", 4))
         return FORMAT_AVIF;

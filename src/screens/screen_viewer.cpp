@@ -200,9 +200,88 @@ void draw_info_image(GtkWidget *w, cairo_t *cr) {
   if (doc.unsupported)
     return;
 
-  // todo: render the rest of the meta
   snprintf(buf, 128, "%dx%d px", meta->w_px, meta->h_px);
   draw_meta_entry(cr, "dimensions", buf, &y_off, W, ch_w);
+
+  if (meta->fieldmask & META_HAS_DOCNAME)
+    draw_meta_entry(cr, "doc name", meta->document_name, &y_off, W, ch_w);
+  if (meta->fieldmask & (META_HAS_CAMMAKE | META_HAS_CAMMODEL)) {
+    snprintf(buf, 128, "%s (%s)",
+             meta->fieldmask & META_HAS_CAMMAKE ? meta->camera_make.c_str()
+                                                : "no make",
+             meta->fieldmask & META_HAS_CAMMODEL ? meta->camera_model.c_str()
+                                                 : "[no model]");
+    draw_meta_entry(cr, "camera", buf, &y_off, W, ch_w);
+  }
+  if (meta->fieldmask & (META_HAS_LENSMAKE | META_HAS_LENSMODEL)) {
+    snprintf(buf, 128, "%s (%s)",
+             meta->fieldmask & META_HAS_LENSMAKE ? meta->lens_make.c_str()
+                                                 : "no make",
+             meta->fieldmask & META_HAS_LENSMODEL ? meta->lens_model.c_str()
+                                                  : "[no model]");
+    draw_meta_entry(cr, "lens", buf, &y_off, W, ch_w);
+  }
+  if (meta->fieldmask & META_HAS_FOCALLENGTH) {
+    snprintf(buf, 128, "%umm", meta->focal_length_35mm);
+    draw_meta_entry(cr, "focal length (35mm equiv)", buf, &y_off, W, ch_w);
+  }
+  if (meta->fieldmask & META_HAS_CREATED) {
+    struct tm *tp = gmtime(&meta->created_at);
+    strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tp);
+    draw_meta_entry(cr, "created at", buf, &y_off, W, ch_w);
+    if (meta->fieldmask & META_HAS_CREATED_TZ)
+      snprintf(buf, 128, "from offset %c%02ld:%02ld",
+               meta->created_at_tz < 0 ? '-' : '+',
+               labs(meta->created_at_tz) / 3600,
+               (labs(meta->created_at_tz) % 3600) / 60);
+    draw_text(cr, 2 * META_INSET, y_off - 10, W - 4 * META_INSET, 19, MUTED,
+              (meta->fieldmask & META_HAS_CREATED_TZ)
+                  ? buf
+                  : "assumed GMT, may be inaccurate",
+              14, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+    y_off += 25;
+  }
+  if (meta->fieldmask & META_HAS_MODIFIED) {
+    struct tm *tp = gmtime(&meta->modified_at);
+    strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tp);
+    draw_meta_entry(cr, "modified at", buf, &y_off, W, ch_w);
+    if (meta->fieldmask & META_HAS_MODIFIED_TZ)
+      snprintf(buf, 128, "from offset %c%02ld:%02ld",
+               meta->modified_at_tz < 0 ? '-' : '+',
+               labs(meta->modified_at_tz) / 3600,
+               (labs(meta->modified_at_tz) % 3600) / 60);
+    draw_text(cr, 2 * META_INSET, y_off - 10, W - 4 * META_INSET, 19, MUTED,
+              (meta->fieldmask & META_HAS_MODIFIED_TZ)
+                  ? buf
+                  : "assumed GMT, may be inaccurate",
+              14, PANGO_WEIGHT_NORMAL, 0.0, 0.5);
+    y_off += 25;
+  }
+  if ((meta->fieldmask & (META_HAS_LAT | META_HAS_LON)) ==
+      (META_HAS_LAT | META_HAS_LON)) {
+    snprintf(buf, 128, "%lf, %lf", meta->lat, meta->lon);
+    draw_meta_entry(cr, "gps", buf, &y_off, W, ch_w);
+  }
+
+  // currently unweidly - needs a nicer ui given typical size :// (or filtering)
+  if (0 && meta->comments.size()) {
+    draw_text(cr, 0, y_off, W - META_INSET, 20, MUTED, "tEXt/iTXt", 16,
+              PANGO_WEIGHT_BOLD, 0.0, 0.5);
+    y_off += 20;
+    for (std::pair<std::string, std::string> comment : meta->comments) {
+      std::string line = comment.second.length()
+                             ? comment.first + ": " + comment.second
+                             : comment.first;
+      const size_t line_length = std::max(1, (W - 2 * META_INSET) / ch_w);
+      for (size_t i = 0; i < line.size(); i += line_length) {
+        draw_text(cr, META_INSET, y_off, W - 2 * META_INSET, 19, BLACK,
+                  line.substr(i, line_length).c_str(), 14, PANGO_WEIGHT_NORMAL,
+                  0.0, 0.5);
+        y_off += 19;
+      }
+      y_off += 5;
+    }
+  }
 }
 
 gboolean draw_info(GtkWidget *w, GdkEventExpose *, gpointer) {
@@ -283,7 +362,7 @@ GtkWidget *build_viewer_screen() {
   };
 
   put(make_backdrop(), 0, 0);
-  put(make_text_button("<--", 144, 31, 24, BLACK, nav_press,
+  put(make_text_button("exit", 40, 25, 16, BLACK, nav_press,
                        GINT_TO_POINTER(SCREEN_MAIN)),
       30, 30);
 
@@ -298,9 +377,9 @@ GtkWidget *build_viewer_screen() {
     pull_views[pv_idx++] = target;
   }
 
-  GtkWidget *info = detail::new_area(280, 600);
+  GtkWidget *info = detail::new_area(280, 890);
   g_signal_connect(info, "expose-event", G_CALLBACK(draw_info), nullptr);
-  put(info, 30, 100);
+  put(info, 30, 60);
 
   GtkWidget *views[N_DOC_KINDS];
   views[DOC_PAGED] = make_strip_view(PAGE_W, PAGE_H);

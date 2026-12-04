@@ -205,6 +205,10 @@ void draw_info_image(GtkWidget *w, cairo_t *cr) {
 
   if (meta->fieldmask & META_HAS_DOCNAME)
     draw_meta_entry(cr, "doc name", meta->document_name, &y_off, W, ch_w);
+  if (meta->fieldmask & META_HAS_RESOLUTION) {
+    snprintf(buf, 128, "%.1lf × %.1lf PPI", meta->res_x_ppi, meta->res_y_ppi);
+    draw_meta_entry(cr, "resolution", buf, &y_off, W, ch_w);
+  }
   if (meta->fieldmask & (META_HAS_CAMMAKE | META_HAS_CAMMODEL)) {
     snprintf(buf, 128, "%s (%s)",
              meta->fieldmask & META_HAS_CAMMAKE ? meta->camera_make.c_str()
@@ -230,7 +234,7 @@ void draw_info_image(GtkWidget *w, cairo_t *cr) {
     strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tp);
     draw_meta_entry(cr, "created at", buf, &y_off, W, ch_w);
     if (meta->fieldmask & META_HAS_CREATED_TZ)
-      snprintf(buf, 128, "from offset %c%02ld:%02ld",
+      snprintf(buf, 128, "original zone %c%02ld:%02ld",
                meta->created_at_tz < 0 ? '-' : '+',
                labs(meta->created_at_tz) / 3600,
                (labs(meta->created_at_tz) % 3600) / 60);
@@ -246,7 +250,7 @@ void draw_info_image(GtkWidget *w, cairo_t *cr) {
     strftime(buf, 128, "%-d/%-m/%Y %I:%M%p UTC", tp);
     draw_meta_entry(cr, "modified at", buf, &y_off, W, ch_w);
     if (meta->fieldmask & META_HAS_MODIFIED_TZ)
-      snprintf(buf, 128, "from offset %c%02ld:%02ld",
+      snprintf(buf, 128, "original zone %c%02ld:%02ld",
                meta->modified_at_tz < 0 ? '-' : '+',
                labs(meta->modified_at_tz) / 3600,
                (labs(meta->modified_at_tz) % 3600) / 60);

@@ -130,7 +130,7 @@ std::vector<double> read_tiff_double(const uint8_t *buf, int count, int is_le) {
   return out;
 }
 
-enum IfdKind { IfdTiff, IfdExif, IfdGps };
+enum IfdKind { Ifd0, IfdExif, IfdGps };
 struct TiffTag {
   uint16_t id;
   IfdKind tiff_namespace;
@@ -152,6 +152,7 @@ std::vector<TiffTag> extract_tiff_tags(uint8_t *buf, uint32_t offset,
 
   if ((uint64_t)offset + 2 > size)
     return tags;
+
   uint16_t n_tags = read_u16(buf + offset, is_le);
   uint64_t ifd_end = (uint64_t)offset + 2 + (uint64_t)n_tags * 12;
   if (ifd_end > size) {
@@ -241,8 +242,8 @@ std::vector<TiffTag> extract_tiff_tags(uint8_t *buf, uint32_t offset,
     return tags;
   uint32_t next_ifd = read_u32(buf + ifd_end, is_le);
   if (next_ifd != 0) {
-    std::vector<TiffTag> next_tags = extract_tiff_tags(
-        buf, next_ifd, size, IfdKind::IfdTiff, is_le, visited);
+    std::vector<TiffTag> next_tags =
+        extract_tiff_tags(buf, next_ifd, size, IfdKind::Ifd0, is_le, visited);
     tags.insert(tags.end(), next_tags.begin(), next_tags.end());
   }
 
@@ -300,15 +301,34 @@ void populate_meta_tiff(ImageMeta &meta, std::vector<TiffTag> tags) {
   };
 
   TiffTag *tmp;
-  if ((tmp = tag_for(IfdExif, 0x010d))) {
+  if ((tmp = tag_for(Ifd0, 0x010d))) {
     meta.fieldmask |= META_HAS_DOCNAME;
     meta.document_name = tag_str(*tmp);
   }
-  if ((tmp = tag_for(IfdExif, 0x010f))) {
+  if ((tmp = tag_for(Ifd0, 0x0128))) {
+    uint16_t res_units = read_u16(tmp->data.data(), 0);
+    do {
+      if ((tmp = tag_for(Ifd0, 0x011a)) == nullptr)
+        break;
+      meta.res_x_ppi = read_tiff_rat(tmp->data.data(), 1, 0)[0];
+      if ((tmp = tag_for(Ifd0, 0x011b)) == nullptr)
+        break;
+      meta.res_y_ppi = read_tiff_rat(tmp->data.data(), 1, 0)[0];
+      if (res_units == 3) {
+        meta.res_x_ppi /= 2.54;
+        meta.res_y_ppi /= 2.54;
+      }
+
+      if (!isnan(meta.res_x_ppi) && !isnan(meta.res_y_ppi))
+        meta.fieldmask |= META_HAS_RESOLUTION;
+
+    } while (0);
+  }
+  if ((tmp = tag_for(Ifd0, 0x010f))) {
     meta.fieldmask |= META_HAS_CAMMAKE;
     meta.camera_make = tag_str(*tmp);
   }
-  if ((tmp = tag_for(IfdExif, 0x0110))) {
+  if ((tmp = tag_for(Ifd0, 0x0110))) {
     meta.fieldmask |= META_HAS_CAMMODEL;
     meta.camera_model = tag_str(*tmp);
   }
@@ -335,7 +355,7 @@ void populate_meta_tiff(ImageMeta &meta, std::vector<TiffTag> tags) {
     meta.created_at = *t - meta.created_at_tz;
     break;
   }
-  if (std::optional<time_t> t = parse_exif_time(tag_for(IfdExif, 0x0132))) {
+  if (std::optional<time_t> t = parse_exif_time(tag_for(Ifd0, 0x0132))) {
     std::optional<long> tz = parse_exif_tz(tag_for(IfdExif, 0x9010));
     meta.fieldmask |= META_HAS_MODIFIED | (tz ? META_HAS_MODIFIED_TZ : 0);
     meta.modified_at_tz = tz.value_or(0);
@@ -366,13 +386,31 @@ std::string latin1_utf8(std::string txt) {
   return out;
 }
 
+void pull_meta_tiff(ImageMeta &meta, uint8_t *buf, size_t size) {
+  if (size < 8)
+    return;
+  int is_le = 0;
+  if (buf[0] == 0x49)
+    is_le = 1;
+  if ((is_le && memcmp(buf, "\x49\x49\x2a\x00", 4)) ||
+      (!is_le && memcmp(buf, "\x4d\x4d\x00\x2a", 4))) {
+    LOG(PRI_ERR, "Invalid byte order encountered while parsing PNG exif\n");
+    return;
+  }
+
+  uint32_t ifd0 = read_u32(buf + 4, is_le);
+  std::set<uint32_t> visited;
+  std::vector tags = extract_tiff_tags(buf, ifd0, size, Ifd0, is_le, visited);
+
+  populate_meta_tiff(meta, tags);
+}
+
 void pull_meta_png(ImageMeta &meta, uint8_t *buf, size_t size) {
   if (size <= 24 || memcmp((const uint8_t *)buf,
                            (const uint8_t *)"\x89PNG\x0D\x0A\x1A\x0A", 8))
     return;
 
   uint8_t *buf_ptr = buf + 8;
-  uint8_t *exif_ptr = NULL;
   while ((buf_ptr - buf + 12 < size) && memcmp(buf_ptr + 4, "IEND", 4)) {
     uint32_t chunk_size = read_u32(buf_ptr, 0);
     if (chunk_size > (size - (buf_ptr - buf) - 12))
@@ -382,7 +420,7 @@ void pull_meta_png(ImageMeta &meta, uint8_t *buf, size_t size) {
 
     if (!memcmp(chunk_id, "eXIf", 4)) {
       do {
-        exif_ptr = buf_ptr + 4;
+        uint8_t *exif_ptr = buf_ptr + 4;
         uint32_t exif_size = read_u32(exif_ptr - 4, 0);
 
         if ((size_t)((exif_ptr + 4 - buf) + exif_size) > size) {
@@ -400,14 +438,14 @@ void pull_meta_png(ImageMeta &meta, uint8_t *buf, size_t size) {
         if ((is_le && memcmp(exif_ptr + 4, "\x49\x49\x2a\x00", 4)) ||
             (!is_le && memcmp(exif_ptr + 4, "\x4d\x4d\x00\x2a", 4))) {
           LOG(PRI_ERR,
-              "Invalid byte order encountered while parsing exif/tiff\n");
+              "Invalid byte order encountered while parsing PNG exif\n");
           break;
         }
 
         uint32_t ifd0 = read_u32(exif_ptr + 8, is_le);
         std::set<uint32_t> visited;
         std::vector tags = extract_tiff_tags(exif_ptr + 4, ifd0, exif_size,
-                                             IfdExif, is_le, visited);
+                                             Ifd0, is_le, visited);
 
         populate_meta_tiff(meta, tags);
       } while (0);
@@ -438,7 +476,7 @@ void pull_meta_png(ImageMeta &meta, uint8_t *buf, size_t size) {
       const char *data = (const char *)buf_ptr + 8;
       const char *sep = (const char *)memchr(data, 0, chunk_size);
       char val[256] = {0};
-      if (sep != data && (sep - data != chunk_size)) {
+      if (sep && (sep + 1 < data + chunk_size)) {
         std::string key(data, sep);
         snprintf(val, 256, "<%u byte compressed block (method %u)>", chunk_size,
                  sep[1]);
@@ -447,6 +485,43 @@ void pull_meta_png(ImageMeta &meta, uint8_t *buf, size_t size) {
     }
 
     buf_ptr += 12 + chunk_size;
+  }
+}
+
+void pull_meta_jpg(ImageMeta &meta, uint8_t *buf, size_t size) {
+  if (size <= 2 || memcmp(buf, "\xff\xd8", 2))
+    return;
+
+  size_t off = 2;
+  while (off + 4 <= size) {
+    uint16_t seg_id = read_u16(buf + off, 0);
+    uint16_t seg_length = read_u16(buf + off + 2, 0);
+    if ((seg_id >> 8) != 0xff || seg_id == 0xffd9 || seg_id == 0xffda ||
+        seg_length < 2 || off + 2 + seg_length > size)
+      break;
+
+    if (seg_id == 0xffe1 && seg_length >= 16 &&
+        !memcmp(buf + off + 4, "Exif\x00\x00", 6)) {
+      do {
+        uint8_t *exif_ptr = buf + off + 10;
+        int is_le = exif_ptr[0] == 0x49;
+        if ((is_le && memcmp(exif_ptr, "\x49\x49\x2a\x00", 4)) ||
+            (!is_le && memcmp(exif_ptr, "\x4d\x4d\x00\x2a", 4))) {
+          LOG(PRI_ERR,
+              "Invalid byte order encountered while parsing JPG exif\n");
+          break;
+        }
+
+        uint32_t ifd0 = read_u32(exif_ptr + 4, is_le);
+        std::set<uint32_t> visited;
+        std::vector tags = extract_tiff_tags(exif_ptr, ifd0, seg_length - 8,
+                                             Ifd0, is_le, visited);
+
+        populate_meta_tiff(meta, tags);
+      } while (0);
+    }
+
+    off += 2 + seg_length;
   }
 }
 
@@ -562,9 +637,13 @@ bool decode(const std::string &path, int max_w, int max_h, Raster &out,
     break;
 
   case FORMAT_JPEG:
+    pull_meta_jpg(meta, data.data(), data.size());
+    break;
+
   case FORMAT_GIF:
   case FORMAT_BMP:
   case FORMAT_TIFF:
+    pull_meta_tiff(meta, data.data(), data.size());
   case FORMAT_PNM:
     // todo: implement
     break;

@@ -28,6 +28,7 @@ enum ImageFormat {
 
 enum MetaField : uint16_t {
   META_HAS_DOCNAME = 0x1,
+  META_HAS_RESOLUTION = 0x1000,
   META_HAS_CAMMAKE = 0x2,
   META_HAS_CAMMODEL = 0x4,
   META_HAS_LENSMAKE = 0x8,
@@ -53,6 +54,8 @@ struct ImageMeta {
 
   uint16_t fieldmask = 0;
   std::string document_name;  // 0x010d
+  float res_x_ppi;            // 0x011a, unit 0x0128
+  float res_y_ppi;            // 0x011b, unit 0x0128
   std::string camera_make;    // 0x010f
   std::string camera_model;   // 0x0110
   std::string lens_make;      // 0xa433
@@ -62,8 +65,8 @@ struct ImageMeta {
   time_t created_at_tz;       // 0x9003::0x9011, 0x9004::0x9012
   time_t modified_at;         // 0x0132
   time_t modified_at_tz;      // 0x9010
-  double lat;                 // 0x0002, 0x0001 sign
-  double lon;                 // 0x0004, 0x0003 sign
+  double lat;                 // 0x0002, sign 0x0001
+  double lon;                 // 0x0004, sign 0x0003
 };
 
 ImageFormat detect_format(const unsigned char *buf, size_t size);

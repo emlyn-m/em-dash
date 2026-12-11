@@ -9,7 +9,6 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -51,33 +50,15 @@ int connect_to(const char *host, int port, int timeout_sec) {
   return fd;
 }
 
-// Wire format: 8-byte BE length, then the payload. 0 means nothing to fetch.
 bool receive(int fd, FILE *out, uint64_t &total) {
-  unsigned char hdr[8];
-  for (size_t have = 0; have < sizeof hdr;) {
-    ssize_t got = recv(fd, hdr + have, sizeof hdr - have, 0);
-    if (got <= 0) {
-      LOG(PRI_ERR, "doc: no header (%s)\n", got < 0 ? strerror(errno) : "eof");
-      return false;
-    }
-    have += got;
-  }
-  uint64_t len = 0;
-  for (unsigned char b : hdr)
-    len = len << 8 | b;
-  if (!len) {
-    LOG(PRI_WRN, "doc: server has nothing to send\n");
-    return false;
-  }
-
   char buf[16384];
-  for (total = 0; total < len;) {
-    ssize_t got =
-        recv(fd, buf, std::min<uint64_t>(sizeof buf, len - total), 0);
-    if (got <= 0) {
-      LOG(PRI_ERR, "doc: fetch cut short at %llu/%llu bytes (%s)\n",
-          (unsigned long long)total, (unsigned long long)len,
-          got < 0 ? strerror(errno) : "eof");
+  for (total = 0;;) {
+    ssize_t got = recv(fd, buf, sizeof buf, 0);
+    if (!got || (got < 0 && errno == EAGAIN && total))
+      break;
+    if (got < 0) {
+      LOG(PRI_ERR, "doc: fetch failed after %llu bytes (%s)\n",
+          (unsigned long long)total, strerror(errno));
       return false;
     }
     if (fwrite(buf, 1, got, out) != static_cast<size_t>(got)) {
@@ -86,7 +67,9 @@ bool receive(int fd, FILE *out, uint64_t &total) {
     }
     total += got;
   }
-  return true;
+  if (!total)
+    LOG(PRI_WRN, "doc: server has nothing to send\n");
+  return total;
 }
 
 // fetch to tmp file + swap to not corrupt file while shown
@@ -116,9 +99,6 @@ bool fetch_to(const std::string &path, const char *host, int port,
   }
 
   if (ok) {
-    // The server deletes its only copy on ack, so never before the rename.
-    const char ACK = 0x06;
-    send(fd, &ACK, 1, MSG_NOSIGNAL);
     LOG(PRI_INF, "doc: fetched %llu bytes into %s\n", (unsigned long long)total,
         path.c_str());
   } else {

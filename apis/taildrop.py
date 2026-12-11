@@ -4,7 +4,6 @@ import pathlib
 import re
 import shutil
 import socket
-import struct
 import subprocess
 import tempfile
 import threading
@@ -20,7 +19,6 @@ FETCH_TIMEOUT = 4  # keep below the kindle's SHELL_TIMEOUT
 CLOSE_TIMEOUT = 5
 
 CHUNK = 1 << 16
-ACK = b"\x06"
 
 log = logging.getLogger("uvicorn.error.taildrop")
 
@@ -95,18 +93,17 @@ class TaildropRouter:
     def __send(self, conn: socket.socket, file: pathlib.Path):
         log.info(f"sending file {file.name}")
         with file.open("rb") as f:
-            conn.sendall(struct.pack("!Q", os.fstat(f.fileno()).st_size))
             while chunk := f.read(CHUNK):
                 conn.sendall(chunk)
-        if conn.recv(1) != ACK:
-            raise ConnectionError(f"no ack for {file.name}")
+        # this is the only copy - wait for the client to hang up before it's deleted
+        conn.shutdown(socket.SHUT_WR)
+        conn.recv(1)
 
     def __handle(self, conn: socket.socket):
         self.__ensure_latest()
         file = self.__next_file()
         if not file:
             log.warning("no files to send, skipping")
-            conn.sendall(struct.pack("!Q", 0))
             return
 
         try:

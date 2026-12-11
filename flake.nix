@@ -1,32 +1,47 @@
 {
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # gtk2 is marked broken from 26.11 onwards
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
-  outputs = { self, nixpkgs }:
+  outputs = { nixpkgs, ... }:
     let
-      system = "x86_64-linux";
-      pkgs = import nixpkgs {
-        inherit system;
-        crossSystem = {
-          config = "armv7l-unknown-linux-musleabihf";
-        };
-      };
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
     in {
-      packages.${system}.default = pkgs.pkgsStatic.stdenv.mkDerivation {
-        pname = "kindle-app";
-        version = "0.1.0";
-        src = ./.;
-        
-         nativeBuildInputs = with pkgs; [
-            meson
-            ninja
-            pkg-config
-          ];
+      devShells.x86_64-linux.default = pkgs.mkShell {
+        # fortify warns on every file at -O0
+        hardeningDisable = [ "fortify" ];
 
-          # Runtime/link libraries for the target platform
-          buildInputs = with pkgs; [
-            # e.g. glib, gtk4, openssl
-          ];
+        nativeBuildInputs = with pkgs; [
+          meson
+          ninja
+          pkg-config
+        ];
 
+        buildInputs = with pkgs; [
+          gtk2
+          pango
+        ];
+
+        packages = with pkgs; [
+          # shelled out to at runtime
+          curl
+          iw
+          openssl
+          xxd
+
+          # library/ + apis/
+          gdk-pixbuf.dev
+          netcat-openbsd
+          uv
+        ];
+      };
+
+      # separate shell, x86 gtk leaks into pkg-config otherwise
+      devShells.x86_64-linux.kindle = pkgs.mkShellNoCC {
+        packages = with pkgs; [
+          meson
+          ninja
+          pkg-config-unwrapped
+        ];
       };
     };
 }
